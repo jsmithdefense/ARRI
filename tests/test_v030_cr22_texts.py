@@ -295,5 +295,5 @@ def test_t6_the_command_is_in_quotes() -> None:
 def test_t6_what_is_validated_does_not_claim_more() -> None:
     section = re.search(r"(?ms)^## What is validated\n(.*?)(?=^## |\Z)", c22.reference()).group(1)
     done = re.findall(r"(?m)^- \[x\] (.*)$", section)
-    # CR-23 T6 adds the two lab items to the 5 items from before CR-22.
-    assert len(done) == 7, f"T6: docs/REFERENCE.md has {len(done)} validated items, not 7: {done}"
+    # CR-23 T6 adds the two lab items to the 5 items from before CR-22. CR-26 adds the Reader-only scan.
+    assert len(done) == 8, f"T6: docs/REFERENCE.md has {len(done)} validated items, not 8: {done}"

@@ -408,7 +408,8 @@ def test_t6_the_two_lab_items_have_a_tick() -> None:
     assert rank != cond, f"T6: the two lab items are one item: {rank}"
     for item in (rank, cond):
         assert re.search(r"\bone small lab\b", item, re.I) and DATE in item, f"T6: {item}"
-    assert len(_boxes("x")) == 7, f"T6: 5 old items and 2 lab items have a tick, not {len(_boxes('x'))}"
+    # CR-26 adds the Reader-only scan: 5 old items, 2 lab items and 1 Reader-only item.
+    assert len(_boxes("x")) == 8, f"T6: 5 old items, 2 lab items and the CR-26 Reader-only item have a tick, not {len(_boxes('x'))}"
 
 
 def test_t6_the_two_lab_items_have_no_open_box() -> None:
@@ -421,7 +422,7 @@ def test_t6_the_new_open_items() -> None:
     for label, patterns in {
         "management-group and root inheritance": (r"\bmanagement[- ]groups?\b", r"\broot\b", r"\binherit", r"\blive\b"),
         "more than one subscription": (r"\b(more than one subscription|(several|multiple|two or more) subscriptions)\b", r"\blive\b"),
-        "only the Reader role": (r"\bonly\b", r"\bReader\b", r"\bscan\b", r"\blab\b.*\bOwner\b|\bOwner\b.*\blab\b"),
+        # CR-26 moved "only the Reader role" to the ticked list. test_v030_cr26_reader_docs.py checks it (C2, C3).
         "the GUI and the PDF": (r"\bGUI\b", r"\bPDF\b", r"\brow by row\b|\beach row\b", r"\blive\b"),
     }.items():
         assert any(_has(x, patterns) for x in boxes), f"T6: no open item for {label}"
