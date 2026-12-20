@@ -484,13 +484,27 @@ def test_t7_the_orphan_list() -> None:
 
 def test_t7_the_limits_of_the_result() -> None:
     parts = _lab_sentences()
-    agent = (r"\bAI agent\b", r"\bexpected\b", r"\b(wrote|written|made)\b")
-    assert any(_has(x, agent) for x in parts), "T7: the result does not say that an AI agent wrote the expected results"
+    known = (r"\bexpected\b", r"\b(wrote|written|made)\b", r"\bknowledge\b", r"\bcode\b")
+    assert any(_has(x, known) for x in parts), "T7: the result does not say that the expected results were written with knowledge of the code"
     text = " ".join(parts)
-    assert re.search(r"\bread\b[^.]{0,30}\bcode\b", text, re.I), "T7: the result does not say that the agent had read the code"
-    assert not re.search(r"\b(not|never)\b[^.]{0,15}\bread\b[^.]{0,30}\bcode\b", text, re.I), "T7: the agent had read the code"
+    assert not re.search(r"\b(not|never|without)\b[^.]{0,15}\bknowledge\b[^.]{0,30}\bcode\b", text, re.I), "T7: the expected results were written with no knowledge of the code"
     assert re.search(r"\b(not|no)\b[^.]{0,20}\bindependent\b", text, re.I), "T7: the result does not say that it is not independent"
     _says(parts, "T7", r"\blab\b", r"\bcorrect\b", r"\b(each|every|all|any|other)\b[^.]{0,10}\btenants?\b", no=True)
+
+
+def test_t7_the_code_changed_after_the_lab_scan() -> None:
+    parts = _lab_sentences()
+    # The facts are in one sentence. "cannot read" is part of the fact, so the test does not look for a negation here.
+    merge = (r"\bafter\b", r"\bscan\b", r"\bseveral subscriptions\b", r"\bchanged\b")
+    notice = (r"\bafter\b", r"\bscan\b", r"\bnotice\b", r"\brole definitions?\b", r"\bcannot read\b")
+    assert any(_has(x, merge) for x in parts), "T7: the result does not say that the code for several subscriptions changed after the scan"
+    assert any(_has(x, notice) for x in parts), "T7: the result does not say that the notice for unreadable role definitions came after the scan"
+    _says(parts, "T7", r"\b18\b", r"\bassignments\b", r"\bscanned again\b", r"\bcode\b", no=True)
+
+
+def test_t7_the_result_does_not_name_an_ai_agent() -> None:
+    text = " ".join(_lab_sentences())
+    assert not re.search(r"\bAI\b|\bagents?\b|\bClaude\b|\bLLM\b|\bmodel\b", text, re.I), "T7: the lab result names an AI agent"
 
 
 # The rank, the number of principals, and the facts of each row.

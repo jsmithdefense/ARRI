@@ -356,7 +356,7 @@ ARRI does not do these things. They are ideas for whoever builds on ARRI, with n
 
 The lab was one subscription in a test tenant, with 18 role assignments and 16 principals. The expected results were written down before the scan. Azure's own list in the portal was also recorded before the scan. All 18 assignments and all 16 principals matched.
 
-The final lab scan used commit `b47e45fa`. The same 18 assignments were scanned before and after the scope fix of that commit, with the same result.
+The final lab scan used commit `b47e45fa`. The same 18 assignments were scanned before and after the scope fix of that commit, with the same result. After that scan, the code that combines several subscriptions changed, and the notice for role definitions that ARRI cannot read was added. The 18 assignments were not scanned again on that code.
 
 | Rank | Access in the lab | What it shows |
 |---|---|---|
@@ -372,7 +372,7 @@ The final lab scan used commit `b47e45fa`. The same 18 assignments were scanned 
 
 The 3 deleted principals (a user, a group and a managed identity) were in the orphan list. No other principal was in that list.
 
-An AI agent that had read the code of ARRI wrote the expected results. Thus this is not an independent validation. One small lab does not show that ARRI is correct in each tenant.
+The expected results were written with knowledge of the code of ARRI. Thus this is not an independent validation. One small lab does not show that ARRI is correct in each tenant.
 
 ## License
 
