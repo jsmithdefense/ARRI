@@ -722,5 +722,6 @@ def test_n39_readme_says_that_arri_checks_each_assignment_alone() -> None:
 def test_n20_other_places() -> None:
     model = [line for line in _section("AI model (optional)").splitlines() if "What ARRI sends" in line]
     assert len(model) == 1 and "condition" in model[0], f"N20: 'What ARRI sends' does not name the condition: {model}"
-    boxes = [line for line in _section("What is validated").splitlines() if line.startswith("- [ ]") and "condition" in line.lower()]
-    assert boxes and any("lab" in b.lower() for b in boxes), f"N20: no open box for conditions against a lab: {boxes}"
+    # CR-23 T6: the lab test is done. Thus the item has a tick, and no open box stays.
+    boxes = [line for line in _section("What is validated").splitlines() if line.startswith("- [") and "condition" in line.lower()]
+    assert boxes and all(b.startswith("- [x]") and "lab" in b.lower() for b in boxes), f"N20: no box with a tick for conditions against a lab: {boxes}"
