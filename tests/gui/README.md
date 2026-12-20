@@ -70,6 +70,9 @@ Add them to the page URL, for example `index.html?mode=signin&fail=scan`.
 | `unresolved=0` | `results()` gives `unresolved_principal_count` 0 (CR-17, O4). |
 | `limited=1` | The second principal has the tier `limited_change_access`, and its assignments have the two condition texts (CR-20, N12, N14). |
 | `conditions=unread` | `results()` gives the notice of N5 in `summary.condition_note` (CR-20, N5). |
+| `roles=unread` | `results()` gives the notice about role definitions in `summary.role_definition_note` (CR-24, W4). |
+| `roles=first` | As `roles=unread`, but only for the first scan. The next scan gives null (CR-24, W3). |
+| `roles=absent` | The summary has no key `role_definition_note` (CR-24, W4). |
 | `principals=N` | The scan finds N principals (0 to 99). `results()` gives at most the first 50 of them (CR-22, S5). |
 | `skipped=N` | `list_subscriptions()` gives `skipped` N (CR-22, F3). |
 | `subs=none` | `list_subscriptions()` gives no subscription (CR-22, F3). |
@@ -134,7 +137,7 @@ The item types (each has exactly these keys):
   preset), then `custom`.
 - `Summary`: `subscriptions_analyzed: int`, `total_assignments: int`,
   `unique_roles_assigned: int`, `principals_found: int`, `ai_enrichment: bool`,
-  `condition_note: str or null` (CR-20, N5).
+  `condition_note: str or null` (CR-20, N5), `role_definition_note: str or null` (CR-24, W4).
 - `SubscriptionSummary` (CR-17, R2): `id: str`, `name: str`,
   `assignment_count: int`, `principal_count: int`,
   `change_access_principals: int`, `full_control_principals: int`,

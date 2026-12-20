@@ -383,10 +383,11 @@ def test_t5_a_role_with_no_definition() -> None:
     sentences = _sentences(item)
     assert re.search(r"\bdefinition\b", item, re.I), f"T5: {item}"
     assert re.search(r"\btier other\b|\bother tier\b", item, re.I), f"T5: {item}"
-    # The assignment has a text. Only a notice for the scan is absent.
+    # The assignment has a text.
     assert "Not classified: review the actions" in item, f"T5: the item does not give the text of the assignment: {item}"
     assert re.search(r"\b(can|could|may)\b[^.]{0,30}\brank too low\b", item, re.I), f"T5: {item}"
-    _says(sentences, "T5", r"\b(no|not|without)\b[^.]{0,40}\b(notice|warning)\b", r"\bscan\b", no=True)
+    # CR-24 W7: ARRI now prints a notice. tests/test_v030_cr24_role_note.py reads its sentence.
+    assert not re.search(r"\b(no|not|without)\b[^.]{0,40}\b(notice|warning)\b", item, re.I), f"T5: {item}"
     _says(sentences, "T5", r"\blab\b", r"\b(occur|happen|see|seen|show|find|found)", no=True)
 
 

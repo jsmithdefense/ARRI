@@ -40,6 +40,9 @@
  * with an id) and the snapshot key "cr22": the text and the visibility of
  * #principal-count and #subs-skipped, and the place of the keyboard focus.
  *
+ * CR-24 (W4) adds the snapshot key "cr24": the text and the visibility of
+ * #condition-note and #role-definition-note.
+ *
  * Usage: node cr16_page_harness.js <app.js> <index.html> <fake_api.js> <config.json>
  */
 "use strict";
@@ -1301,6 +1304,7 @@ function snap() {
     error_text: byId("error") && visible(byId("error")) ? visibleText(byId("error"), false) : "",
     leave_visible: byId("leave") ? visible(byId("leave")) : false,
     cr22: { count: watchedText("principal-count"), skipped: watchedText("subs-skipped"), focus: focusState() },
+    cr24: { condition: watchedText("condition-note"), role: watchedText("role-definition-note") },
     cr19: {
       buttons: {
         explain: byId("explain") ? treeOf(byId("explain")) : null,

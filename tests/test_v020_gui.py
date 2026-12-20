@@ -1543,6 +1543,8 @@ G3_SUMMARY = {
     "ai_enrichment": bool,
     # CR-20 N5: the notice about conditions that ARRI could not read.
     "condition_note": _STR_OR_NONE,
+    # CR-24 W4: the notice about role definitions that ARRI could not read.
+    "role_definition_note": _STR_OR_NONE,
 }
 # v0.3.0 (CR-17 R2 to R4, G4): the subscription items (R2) replace the risk
 # ranking, and the access facts replace the score and the severity.

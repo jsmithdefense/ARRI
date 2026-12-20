@@ -96,6 +96,7 @@ _ANALYZE_TODAY_KEYS = {
 _SUMMARY_KEYS = {
     "subscriptions_analyzed", "total_assignments", "unique_roles_assigned", "principals_found", "ai_enrichment",
     "condition_note",  # CR-20 N5
+    "role_definition_note",  # CR-24 W4
     "subscriptions_skipped",  # CR-22 F3
 }
 # v0.3.0 (CR-17 R3): the access facts replace the score and the severity.
@@ -313,6 +314,8 @@ def test_u_unchanged_tools_results(iso) -> None:
     high = call_ok(_HIGH, {"limit": 5})
     # CR-20 N5: the notice can be there. The demo has no failed read.
     assert high.pop("condition_note", None) is None
+    # CR-24 W4, W6: the key is there, and the demo has no notice.
+    assert high.pop("role_definition_note", "absent") is None
     # CR-22 S11: the two counts. The demo has 16 principals.
     assert (high.pop("principals_found", None), high.pop("subscriptions_skipped", None)) == (16, 0), "S11"
     assert set(high) == {"principals"}, sorted(high)

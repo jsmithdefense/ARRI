@@ -51,6 +51,11 @@
  *                  number do not change.
  *   ?conditions=unread results() gives the notice of N5 in
  *                  summary.condition_note (CR-20, N5).
+ *   ?roles=unread  results() gives the notice about role definitions in
+ *                  summary.role_definition_note (CR-24, W4).
+ *   ?roles=first   as roles=unread, but only for the first scan. The next
+ *                  scan gives null.
+ *   ?roles=absent  the summary has no key role_definition_note (CR-24, W4).
  *   ?principals=N  the scan finds N principals (0 to 99). results() gives
  *                  at most the first 50 of them, as the real GuiApi. The
  *                  first 11 are the demo principals; the others are
@@ -80,6 +85,7 @@
  * skipped of list_subscriptions(). It also adds the tier read_only (R1), the
  * Defender for Cloud source of the owner flags (O3), the double quotes in
  * the delete command (T4) and the key report_saved of results() (S10).
+ * CR-24 (W4) adds the key role_definition_note of the summary.
  */
 (function () {
   "use strict";
@@ -103,7 +109,8 @@
       "unique_roles_assigned": 11,
       "principals_found": 11,
       "ai_enrichment": false,
-      "condition_note": null
+      "condition_note": null,
+      "role_definition_note": null
     },
     "ranking": [
       {
@@ -680,6 +687,15 @@
       "ARRI could not read the conditions inside role definitions, so a role that a condition limits " +
       "can rank too high.";
   }
+  // CR-24 (W4): Azure gave no usable definition for the role of 3 assignments.
+  if (params.get("roles") === "unread" || params.get("roles") === "first") {
+    DATA.summary.role_definition_note =
+      "ARRI could not read the role definition of 3 assignments. Their principals can rank too low.";
+  }
+  var scansDone = 0;
+  if (params.get("roles") === "absent") {
+    delete DATA.summary.role_definition_note;
+  }
   // CR-22 (S5): the number of principals that the scan finds.
   var DETAIL_LIMIT = 50;
   if (params.get("principals") !== null) {
@@ -965,6 +981,10 @@
         if (failScan) {
           job = { state: "error", fraction: job.fraction, message: "", error: "Fake scan failure." };
           return;
+        }
+        scansDone += 1;
+        if (params.get("roles") === "first" && scansDone > 1) {
+          DATA.summary.role_definition_note = null;
         }
         current = DATA;
         job = { state: "done", fraction: 1, message: "Scan complete.", error: null };
