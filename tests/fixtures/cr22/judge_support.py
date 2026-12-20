@@ -377,7 +377,17 @@ def no_raw_text(text: str, label: str) -> None:
 
 
 def readme() -> str:
-    return (ROOT / "README.md").read_text(encoding="utf-8")
+    return js.README.read_text(encoding="utf-8")
+
+
+def reference() -> str:
+    """The details that were in the README before CR-25."""
+    return js.REFERENCE.read_text(encoding="utf-8")
+
+
+def both_docs() -> dict[str, str]:
+    """The README and the reference, for a test that looks for a text that must not be there."""
+    return {"README.md": readme(), "docs/REFERENCE.md": reference()}
 
 
 def flat(text: str) -> str:

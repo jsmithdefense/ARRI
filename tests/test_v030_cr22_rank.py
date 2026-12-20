@@ -317,13 +317,13 @@ def test_r4_mcp_texts_name_the_last_tier() -> None:
 
 
 def test_r4_readme_names_the_last_tier() -> None:
-    section = re.search(r"(?ms)^## How ARRI ranks\n(.*?)(?=^## |\Z)", c22.readme())
-    assert section, "R4: the README has no section 'How ARRI ranks'"
+    section = re.search(r"(?ms)^## How ARRI ranks\n(.*?)(?=^## |\Z)", c22.reference())
+    assert section, "R4: docs/REFERENCE.md has no section 'How ARRI ranks'"
     (key1,) = [line for line in section.group(1).splitlines() if line.startswith("1. **Tier:**")]
     assert re.search(r"read[ -]only|only read", key1, re.I), f"R4: key 1 does not name the read only tier: {key1}"
 
 
-@pytest.mark.parametrize("path", ["README.md", "src/arri"])
+@pytest.mark.parametrize("path", ["README.md", "docs/REFERENCE.md", "src/arri"])
 def test_r4_no_old_statement_stays(path) -> None:
     """The old text said that ARRI reads the assignments "as assigned"."""
     root = c22.ROOT / path
@@ -567,14 +567,14 @@ def test_r5_explain_role_gives_the_action(monkeypatch) -> None:
 
 
 def test_r5_readme_tells_the_limit_of_reader() -> None:
-    parts = [c22.flat(p) for p in re.split(r"\n(?=- )|\n\n", c22.readme())]
+    parts = [c22.flat(p) for p in re.split(r"\n(?=- )|\n\n", c22.reference())]
     hits = [p for p in parts if "`*/read`" in p and re.search(r"\bkeys?\b", p) and re.search(r"not test", p) and "Reader" in p]
     assert hits, "R5: Known limits does not say that */read also matches operations that read keys"
 
 
 def test_r8_readme_tells_the_rule_of_the_wildcards_and_of_the_words() -> None:
-    text = c22.flat(c22.readme())
+    text = c22.flat(c22.reference())
     sentences = re.split(r"(?<=[.:]) ", text)
     wild = [x for x in sentences if re.search(r"wildcard", x, re.I) and re.search(r"\bread", x, re.I) and re.search(r"\bother\b|\bsecret", x, re.I)]
-    assert wild, "R8: no sentence of the README tells the rule of the wildcard reads (R6)"
-    assert re.search(r"\bwords?\b.{0,200}\bmiss\b|\bmiss\b.{0,200}\bwords?\b", text, re.I), "R8: the README does not say that the words can miss a read"
+    assert wild, "R8: no sentence of docs/REFERENCE.md tells the rule of the wildcard reads (R6)"
+    assert re.search(r"\bwords?\b.{0,200}\bmiss\b|\bmiss\b.{0,200}\bwords?\b", text, re.I), "R8: docs/REFERENCE.md does not say that the words can miss a read"

@@ -1069,9 +1069,10 @@ def _page_text() -> str:
 
 
 def _readme_gui_section() -> str:
-    text = (_ROOT / "README.md").read_text(encoding="utf-8")
+    # CR-25: the section moved from README.md to docs/REFERENCE.md.
+    text = (_ROOT / "docs" / "REFERENCE.md").read_text(encoding="utf-8")
     m = re.search(r"(?mi)^(#+)\s+Desktop GUI\b.*$", text)
-    assert m, "README.md has no 'Desktop GUI' section"
+    assert m, "docs/REFERENCE.md has no 'Desktop GUI' section"
     level = len(m.group(1))
     rest = text[m.end():]
     nxt = re.search(rf"(?m)^#{{1,{level}}}\s", rest)

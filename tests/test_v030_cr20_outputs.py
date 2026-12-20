@@ -511,7 +511,7 @@ def test_n16_mcp_texts() -> None:
 
 
 def test_n16_no_old_text_stays() -> None:
-    files = [_ROOT / "README.md", *(_ROOT / "src" / "arri").rglob("*.py"), *(_ROOT / "src" / "arri" / "gui").rglob("*.js"), *(_ROOT / "src" / "arri" / "gui").rglob("*.html")]
+    files = [js.README, js.REFERENCE, *(_ROOT / "src" / "arri").rglob("*.py"), *(_ROOT / "src" / "arri" / "gui").rglob("*.js"), *(_ROOT / "src" / "arri" / "gui").rglob("*.html")]
     bad = {p.name: _wrong(p.read_text(encoding="utf-8")) for p in files}
     assert not {k: v for k, v in bad.items() if v}, f"N16: {({k: v for k, v in bad.items() if v})}"
 
@@ -647,9 +647,10 @@ def test_n19_demo_client_accepts_the_api_version() -> None:
 
 
 def _section(title: str) -> str:
-    text = (_ROOT / "README.md").read_text(encoding="utf-8")
+    # CR-25: the sections moved from README.md to docs/REFERENCE.md.
+    text = js.REFERENCE.read_text(encoding="utf-8")
     m = re.search(rf"(?ms)^(#+) {re.escape(title)}\n(.*?)(?=^#{{1,3}} |\Z)", text)
-    assert m, f"N20: README has no section {title!r}"
+    assert m, f"N20: docs/REFERENCE.md has no section {title!r}"
     return m.group(2)
 
 
@@ -668,9 +669,9 @@ def test_n20_tiers_and_columns() -> None:
     assert "condition" in row, f"N20: the row does not name the limited tier: {row}"
     (key1,) = [line for line in text.splitlines() if line.startswith("1. **Tier:**")]
     assert "condition" in key1, f"N20: key 1 does not name the condition: {key1}"
-    readme = (_ROOT / "README.md").read_text(encoding="utf-8").lower()
-    assert any("change access" in p and "full control" in p and "column" in p and "condition" in p for p in readme.split("\n")), (
-        "N20/N11: the README does not say that a limited principal does not count in the two columns"
+    reference = js.REFERENCE.read_text(encoding="utf-8").lower()
+    assert any("change access" in p and "full control" in p and "column" in p and "condition" in p for p in reference.split("\n")), (
+        "N20/N11: docs/REFERENCE.md does not say that a limited principal does not count in the two columns"
     )
 
 
@@ -690,8 +691,9 @@ def test_n20_known_limits() -> None:
 def test_n27_readme() -> None:
     text = cs.one_line(_section("Known limits"))
     assert "Microsoft.Authorization" in text and re.search(r"\block(s)?\b", text), "N27: Known limits does not state the strict rule"
-    readme = cs.one_line((_ROOT / "README.md").read_text(encoding="utf-8"))
-    assert "also has full control, the tier is full control" not in readme, "N27: the README still states N9"
+    for path in (js.README, js.REFERENCE):
+        doc = cs.one_line(path.read_text(encoding="utf-8"))
+        assert "also has full control, the tier is full control" not in doc, f"N27: {path.name} still states N9"
 
 
 def test_n31_readme_names_the_three_namespaces() -> None:
@@ -702,7 +704,10 @@ def test_n31_readme_names_the_three_namespaces() -> None:
 
 def test_n34_readme() -> None:
     text = cs.one_line(_section("Known limits"))
-    assert not re.search(r"\b(9|nine)\b[^.]{0,120}\bha(ve|s) no condition\b", text, re.I), "N34: the README says that the 9 roles have no condition"
+    for name, doc in {"README.md": cs.one_line(js.README.read_text(encoding="utf-8")), "Known limits": text}.items():
+        assert not re.search(r"\b(9|nine)\b[^.]{0,120}\bha(ve|s) no condition\b", doc, re.I), (
+            f"N34: {name} says that the 9 roles have no condition"
+        )
     assert "Azure Sphere Owner" in text, "N34: Known limits does not give the example"
     (model,) = [line for line in _section("AI model (optional)").splitlines() if "What ARRI sends" in line]
     assert re.search(r"\brole definition\b", model), "N34: 'What ARRI sends' does not say where the condition is"

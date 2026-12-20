@@ -57,6 +57,9 @@ from types import SimpleNamespace
 from typing import Any, Optional
 
 _ROOT = Path(__file__).resolve().parents[3]
+# CR-25: README.md is short. The details are in docs/REFERENCE.md.
+README = _ROOT / "README.md"
+REFERENCE = _ROOT / "docs" / "REFERENCE.md"
 _BUILTIN_ROLES = _ROOT / "src" / "arri" / "data" / "azure_builtin_roles.json"
 
 # ---------------------------------------------------------------------------

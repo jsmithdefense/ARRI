@@ -238,9 +238,9 @@ def test_t5_a_comment_tells_why(name) -> None:
 
 
 def _has(label: str, *patterns: str) -> None:
-    """One paragraph or list item of the README has each pattern."""
-    parts = [c22.flat(p) for p in re.split(r"\n\s*\n|\n(?=\s*(?:[-*|]|\d+\.)\s)", c22.readme())]
-    assert any(all(re.search(p, part, re.I) for p in patterns) for part in parts), f"T6: the README does not say: {label}"
+    """One paragraph or list item of docs/REFERENCE.md has each pattern."""
+    parts = [c22.flat(p) for p in re.split(r"\n\s*\n|\n(?=\s*(?:[-*|]|\d+\.)\s)", c22.reference())]
+    assert any(all(re.search(p, part, re.I) for p in patterns) for part in parts), f"T6: docs/REFERENCE.md does not say: {label}"
 
 
 def test_t6_the_limited_tier_is_the_choice_of_arri() -> None:
@@ -266,12 +266,12 @@ def test_t6_reader_roles_with_one_more_action() -> None:
     ["https://github.com/Cloud-Architekt/EntraOps", "https://github.com/peass-ng/PEASSo-CSPM", "https://github.com/SpecterOps/BloodHound"],
 )
 def test_t6_links_for_attack_paths(link) -> None:
-    assert f"]({link})" in c22.readme(), f"T6: the README does not link {link}"
+    assert f"]({link})" in c22.reference(), f"T6: docs/REFERENCE.md does not link {link}"
 
 
 def test_t6_no_text_says_that_arri_is_unique() -> None:
     claim = re.compile(r"\b(unique to ARRI|only ARRI|ARRI is the only|no other tool|the only tool|first tool)\b", re.I)
-    files = [c22.ROOT / "README.md"] + [p for p in c22.SRC.rglob("*") if p.suffix in (".py", ".js", ".html")]
+    files = [c22.js.README, c22.js.REFERENCE] + [p for p in c22.SRC.rglob("*") if p.suffix in (".py", ".js", ".html")]
     bad = {p.name: claim.findall(c22.flat(p.read_text(encoding="utf-8"))) for p in files}
     assert not {k: v for k, v in bad.items() if v}, f"T6: {bad}"
 
@@ -284,13 +284,16 @@ def test_t6_show_more_and_failures() -> None:
 
 
 def test_t6_the_command_is_in_quotes() -> None:
-    commands = re.findall(r"az role assignment delete --ids[^`\n]*", c22.readme())
-    with_id = [c for c in commands if "..." not in c]
-    assert with_id and all(re.match(r'az role assignment delete --ids "[^"]+"', c) for c in with_id), f"T4/T6: {commands}"
+    for name, text in c22.both_docs().items():
+        commands = re.findall(r"az role assignment delete --ids[^`\n]*", text)
+        with_id = [c for c in commands if "..." not in c]
+        # CR-25: the README does not need the command.
+        assert with_id or name == "README.md", f"T4/T6: {name}: {commands}"
+        assert all(re.match(r'az role assignment delete --ids "[^"]+"', c) for c in with_id), f"T4/T6: {name}: {commands}"
 
 
 def test_t6_what_is_validated_does_not_claim_more() -> None:
-    section = re.search(r"(?ms)^## What is validated\n(.*?)(?=^## |\Z)", c22.readme()).group(1)
+    section = re.search(r"(?ms)^## What is validated\n(.*?)(?=^## |\Z)", c22.reference()).group(1)
     done = re.findall(r"(?m)^- \[x\] (.*)$", section)
     # CR-23 T6 adds the two lab items to the 5 items from before CR-22.
-    assert len(done) == 7, f"T6: the README has {len(done)} validated items, not 7: {done}"
+    assert len(done) == 7, f"T6: docs/REFERENCE.md has {len(done)} validated items, not 7: {done}"

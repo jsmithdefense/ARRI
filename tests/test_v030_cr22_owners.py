@@ -147,7 +147,7 @@ def test_o2_gui_and_readme() -> None:
     page = (c22.SRC / "gui" / "web" / "index.html").read_text(encoding="utf-8")
     page += (c22.SRC / "gui" / "web" / "app.js").read_text(encoding="utf-8")
     assert _DELETED.search(c22.flat(re.sub(r"<[^>]+>", " ", page))), "O2: the page has no such note"
-    assert _DELETED.search(c22.flat(c22.readme())), "O2: the README does not say it"
+    assert _DELETED.search(c22.flat(c22.reference())), "O2: docs/REFERENCE.md does not say it"
 
 
 # ===========================================================================
@@ -170,7 +170,7 @@ def test_o3_source_and_policy_names(monkeypatch, tmp_path) -> None:
 
 def test_o3_no_text_names_pci_dss(monkeypatch, tmp_path, capsys) -> None:
     pci = re.compile(r"\bpci\b", re.I)
-    files = [c22.ROOT / "README.md"] + [p for p in c22.SRC.rglob("*") if p.suffix in (".py", ".js", ".html", ".css")]
+    files = [js.README, js.REFERENCE] + [p for p in c22.SRC.rglob("*") if p.suffix in (".py", ".js", ".html", ".css")]
     bad = [p.name for p in files if pci.search(p.read_text(encoding="utf-8"))]
     assert not bad, f"O3: these files name PCI DSS: {bad}"
     run = js.run_demo_analysis(monkeypatch, tmp_path / "run")
@@ -186,7 +186,7 @@ def test_o3_no_text_names_pci_dss(monkeypatch, tmp_path, capsys) -> None:
 
 
 def test_o3_readme_links_the_source() -> None:
-    assert js.DEFENDER_URL in c22.readme(), "O3: the README does not link the Defender for Cloud page"
+    assert js.DEFENDER_URL in c22.reference(), "O3: docs/REFERENCE.md does not link the Defender for Cloud page"
 
 
 # ===========================================================================

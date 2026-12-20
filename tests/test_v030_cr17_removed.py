@@ -242,7 +242,8 @@ def test_x4_run_analysis_result(monkeypatch, tmp_path) -> None:
     assert not hits, f"X4: run_analysis gives these labels: {hits[:10]}"
 
 
-def test_x4_readme() -> None:
-    text = (_ROOT / "README.md").read_text(encoding="utf-8")
+@pytest.mark.parametrize("path", [js.README, js.REFERENCE], ids=lambda p: p.name)
+def test_x4_readme(path) -> None:
+    text = path.read_text(encoding="utf-8")
     hits = x4_hits(text, extra_exempt=re.compile(README_CHANGE_LINE.pattern + r"|priority|effort", re.I))
-    assert not hits, f"X4: the README has these labels: {hits[:10]}"
+    assert not hits, f"X4: {path.name} has these labels: {hits[:10]}"

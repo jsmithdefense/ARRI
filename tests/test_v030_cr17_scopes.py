@@ -167,8 +167,8 @@ def test_s3_no_management_group_client_is_imported() -> None:
 
 
 def test_s3_readme_states_the_limit() -> None:
-    text = " ".join((_ROOT / "README.md").read_text(encoding="utf-8").split())
-    assert js.S3_README in text, f"S3: the README does not say {js.S3_README!r}"
+    text = " ".join(js.REFERENCE.read_text(encoding="utf-8").split())
+    assert js.S3_README in text, f"S3: docs/REFERENCE.md does not say {js.S3_README!r}"
 
 
 # ===========================================================================
