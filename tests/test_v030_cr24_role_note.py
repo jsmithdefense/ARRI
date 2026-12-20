@@ -321,6 +321,23 @@ def test_r1_each_subscription_gives_its_own_assignment(monkeypatch, tmp_path, or
     _check(run, 1, "R1")
 
 
+@pytest.mark.parametrize("order", list(ORDERS))
+def test_r4_the_duplicate_keeps_the_name_of_the_role(monkeypatch, tmp_path, order) -> None:
+    """
+    One assignment at a management group, which the two subscriptions give.
+    S1 has no definition. S2 has a definition with a name and no permission
+    data. No definition is usable. The record of S2 must win, because it has
+    the name of the role. The result shows the name, the tier other and the
+    notice for 1 assignment, in each order of the subscriptions.
+    """
+    t = _tenant({(S1, ROLE_A): ABSENT, (S2, ROLE_A): NOT_USABLE["none_block"]}, ORDERS[order])
+    _hold(t, P(1), ROLE_A, MG, visible_in=[S1, S2])
+    run = cs.scan(monkeypatch, tmp_path, t)
+    a = cs.first_assignment(run, P(1))
+    assert (a["role_name"], a["access_tier"]) == (NAMES[ROLE_A], "other"), f"R4: ARRI lost the role name: {a['role_name']!r}, {a['access_tier']!r}"
+    _check(run, 1, "R4")
+
+
 @pytest.mark.parametrize("value", [None, ""], ids=["none", "empty"])
 @pytest.mark.parametrize("bad", [(S1,), (S1, S2)], ids=["one", "both"])
 def test_r1_a_definition_with_no_role_name(monkeypatch, tmp_path, value, bad) -> None:
