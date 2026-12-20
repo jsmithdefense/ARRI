@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
@@ -14,6 +15,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from .engine import replace_private_file, shown_principals
 from .report_writer import check_report_format
 from .risk_model import (
     DEFAULT_BUCKET,
@@ -31,11 +33,13 @@ from .risk_model import (
     RANKING_BASIS_TEXT,
     TENANT_ID_IN_REPORT_TEXT,
     TIER_LABELS,
+    UNSAFE_ASSIGNMENT_ID_TEXT,
     display_orphan,
     member_count_text,
     orphan_lines,
     report_tenant_ids,
     resolution_label,
+    shown_line,
 )
 from .scope_utils import TENANT_MASK, extract_scope_display_name, mask_value
 
@@ -96,8 +100,13 @@ def _split_ai_sections(summary_text: str) -> tuple[list[str], list[str]]:
 _HEADER_BG = colors.HexColor("#E8EEF8")
 
 
-def _table(rows: list, widths: list[float], repeat: bool = True) -> Table:
-    table = Table(rows, colWidths=[w * inch for w in widths], repeatRows=1 if repeat else 0)
+def _table(rows: list, widths: list[float], repeat: bool = True, split_rows: bool = False) -> Table:
+    table = Table(
+        rows,
+        colWidths=[w * inch for w in widths],
+        repeatRows=1 if repeat else 0,
+        splitInRow=1 if split_rows else 0,
+    )
     table.setStyle(
         TableStyle(
             [
@@ -121,6 +130,11 @@ def _flag_text(sub: dict) -> str:
 
 # The text of a missing or null text field of the report (CR-17 J22).
 UNKNOWN_TEXT = "unknown"
+
+
+# The line before the principals that Section 4 shows only because they have
+# an AI summary (CR-22 S6).
+WITH_AI_TEXT = "The report also shows these principals, because they have an AI summary:"
 
 
 def _text(value: Any) -> str:
@@ -149,6 +163,16 @@ def _scope_text(item: dict) -> str:
     return f"{name} ({_text(scope_type)})"
 
 
+def _tier_cell(assignment: dict, cell: ParagraphStyle) -> list:
+    """The tier cell of one assignment: the label, then the text of its condition (CR-20 N14)."""
+    tier = assignment.get("access_tier")
+    out = [_p(TIER_LABELS.get(tier, str(tier or "")), cell)]
+    condition = assignment.get("condition")
+    if isinstance(condition, dict) and condition.get("text"):
+        out.append(_p(condition["text"], cell))
+    return out
+
+
 def _orphan_scope_cell(orphan: dict, cell: ParagraphStyle, mono: ParagraphStyle) -> Any:
     """
     The scope cell of one orphan row.
@@ -165,9 +189,9 @@ def _orphan_scope_cell(orphan: dict, cell: ParagraphStyle, mono: ParagraphStyle)
 
 
 def _orphan_command_cell(orphan: dict, cell: ParagraphStyle, mono: ParagraphStyle) -> Paragraph:
-    """The command cell of one orphan row. The J12 sentence is normal text, not code."""
+    """The command cell of one orphan row. A sentence in place of the command is normal text, not code."""
     command = str(orphan.get("remove_command", ""))
-    if command == TENANT_ID_IN_REPORT_TEXT:
+    if command in (TENANT_ID_IN_REPORT_TEXT, UNSAFE_ASSIGNMENT_ID_TEXT):
         return _p(command, cell)
     return Paragraph(f"<font name='Courier'>{escape(command)}</font>", mono)
 
@@ -214,8 +238,11 @@ def generate_pdf_report(report_path: str) -> str:
     if isinstance(unresolved_count, bool) or not isinstance(unresolved_count, int):
         unresolved_count = 0
 
+    # reportlab makes the PDF in memory, because it would open the file with
+    # the umask of the user. replace_private_file then writes it (CR-21 Q2).
+    buffer = BytesIO()
     doc = SimpleDocTemplate(
-        str(pdf_report_path),
+        buffer,
         pagesize=letter,
         leftMargin=0.6 * inch,
         rightMargin=0.6 * inch,
@@ -286,6 +313,11 @@ def generate_pdf_report(report_path: str) -> str:
     # The ranking basis comes from the report file (CR-17 A9).
     ranking = metadata.get("ranking") if isinstance(metadata.get("ranking"), dict) else {}
     story.append(_p(str(ranking.get("basis_text") or RANKING_BASIS_TEXT), note_style))
+    if metadata.get("condition_note"):
+        story.append(_p(metadata["condition_note"], note_style))
+    # An older report file does not have this key (CR-24 W4).
+    if metadata.get("role_definition_note"):
+        story.append(_p(metadata["role_definition_note"], note_style))
     story.append(_p(EQUAL_RANK_TEXT, note_style))
     story.append(Spacer(1, 0.16 * inch))
 
@@ -343,7 +375,21 @@ def generate_pdf_report(report_path: str) -> str:
     story.append(_p(EQUAL_RANK_TEXT, note_style))
     story.append(Spacer(1, 0.06 * inch))
     sub_id_to_name = {s.get("id"): _text(s.get("name")) for s in selected_subs}
-    for principal in principals_from_json:
+    # The first principals of the report, then each other principal with an AI
+    # summary, so that its assignments are visible too (CR-22 S6).
+    first = shown_principals({"metadata": metadata, "principals": principals_from_json})
+    others = [p for p in principals_from_json[len(first):] if p.get("capability_summary")]
+    found = metadata.get("principals_found")
+    if isinstance(found, bool) or not isinstance(found, int):
+        found = len(principals_from_json)
+    # A report without principals_shown has no list of all the principals.
+    count_line = shown_line(len(first), found, in_report="principals_shown" in metadata)
+    for position, principal in enumerate(first + others):
+        if position == len(first):
+            story.append(_p(count_line, body))
+            story.append(Spacer(1, 0.12 * inch))
+            story.append(_p(WITH_AI_TEXT, body))
+            story.append(Spacer(1, 0.06 * inch))
         p_name = principal.get("name") or principal.get("id", "")
         story.append(
             Paragraph(
@@ -355,7 +401,7 @@ def generate_pdf_report(report_path: str) -> str:
         )
         story.append(_p(f"Access: {principal.get('access_summary', '')}", body))
         caps = principal.get("capabilities") or []
-        story.append(_p(f"Capabilities: {', '.join(caps) if caps else 'none'}", body))
+        story.append(_p(f"Other capabilities: {', '.join(caps) if caps else 'none'}", body))
         if principal.get("type") == "Group":
             story.append(_p(f"Members: {member_count_text(principal.get('member_count'))}", body))
         story.append(Paragraph(f"ID: <font name='Courier'>{escape(str(principal.get('id', '')))}</font>", mono))
@@ -369,14 +415,18 @@ def generate_pdf_report(report_path: str) -> str:
                 [
                     _p(a.get("role", ""), tbl_cell),
                     _p(classification, tbl_cell),
-                    _p(TIER_LABELS.get(a.get("access_tier"), str(a.get("access_tier", ""))), tbl_cell),
+                    _tier_cell(a, tbl_cell),
                     _p(a.get("triggering_action") or "N/A", tbl_cell),
                     Paragraph(f"<font name='Courier'>{escape(_scope_text(a))}</font>", tbl_cell_mono),
                     _p(sub_nm, tbl_cell),
                 ]
             )
-        story.append(_table(assign_rows, [1.15, 1.25, 0.8, 1.1, 1.6, 1.1]))
+        # A condition can list many roles (CR-20 N14). Without split_rows, a
+        # row that is higher than one page stops the export.
+        story.append(_table(assign_rows, [1.05, 1.25, 1.25, 1.0, 1.45, 1.0], split_rows=True))
         story.append(Spacer(1, 0.12 * inch))
+    if count_line and not others:
+        story.append(_p(count_line, body))
 
     # The deleted principals are part of Section 4 (CR-17 O3). Section 5
     # stays the AI section.
@@ -434,4 +484,5 @@ def generate_pdf_report(report_path: str) -> str:
             story.append(Spacer(1, 0.10 * inch))
 
     doc.build(story, onFirstPage=lambda c, d: _footer(c, d, generated_iso), onLaterPages=lambda c, d: _footer(c, d, generated_iso))
+    replace_private_file(pdf_report_path, buffer.getvalue())
     return str(pdf_report_path)

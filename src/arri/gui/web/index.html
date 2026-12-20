@@ -160,6 +160,7 @@
       </div>
       <ul id="sub-list" class="sub-list"></ul>
       <p id="sub-empty" class="muted" hidden>No subscriptions are visible to this sign-in.</p>
+      <p id="subs-skipped" class="muted small" hidden></p>
       <div class="actions">
         <button id="refresh-subs" type="button">Reload list</button>
         <span id="sub-count" class="muted"></span>
@@ -192,6 +193,10 @@
       </div>
       <!-- The ranking basis (CR-17 A9). The text comes from results(). -->
       <p id="ranking-basis" class="ranking"></p>
+      <!-- The notice when ARRI could not read the conditions (CR-20 N5). -->
+      <p id="condition-note" class="ranking attention" hidden></p>
+      <!-- The notice about role definitions that ARRI could not read (CR-24 W4). -->
+      <p id="role-definition-note" class="ranking attention" hidden></p>
 
       <!-- The subscriptions (CR-17 R2). The numbers are columns, not a rank. -->
       <div class="card">
@@ -202,8 +207,8 @@
           </thead>
           <tbody id="ranking-body"></tbody>
         </table>
-        <p class="muted small">Owners: the distinct principals with the built-in Owner role at the subscription or above it. A group counts as one principal. The Azure Policy count can be different. The owner flags are Azure Policy rules. <button id="owner-source" type="button" class="link-button source-link" title="Azure Policy: PCI DSS v3.2.1 requirement 7">Microsoft Learn</button></p>
-        <p id="owner-zero" class="muted small" hidden>No Owner assignment visible to this sign-in.</p>
+        <p class="muted small">Owners: the distinct principals with the built-in Owner role at the subscription or above it. A group counts as one principal. A deleted principal (Identity not found) does not count. The Azure Policy count can be different. The owner flags are Azure Policy rules. <button id="owner-source" type="button" class="link-button source-link" title="Defender for Cloud: identity and access recommendations">Microsoft Learn</button></p>
+        <p id="owner-zero" class="muted small" hidden>No Owner that still exists is visible to this sign-in.</p>
         <p class="muted small">Direct user assignments: Microsoft says to assign roles to groups, not users. <button id="groups-source" type="button" class="link-button source-link" title="Assign roles to groups, not users">Microsoft Learn</button></p>
       </div>
 
@@ -242,10 +247,15 @@
         </div>
         <table class="data">
           <thead>
-            <tr><th class="tick-col"><span class="sr-only">Tick</span></th><th class="num">Rank</th><th>Name</th><th>Type</th><th>Resolution</th><th>Access</th><th>Capabilities</th><th class="num">Assignments</th></tr>
+            <tr><th class="tick-col"><span class="sr-only">Tick</span></th><th class="num">Rank</th><th>Name</th><th>Type</th><th>Resolution</th><th>Access</th><th>Other capabilities</th><th class="num">Assignments</th></tr>
           </thead>
           <tbody id="principal-body"></tbody>
         </table>
+        <!-- The number of rows that show, and the next rows (CR-22 S5). -->
+        <div class="actions">
+          <span id="principal-count" class="muted small" role="status"></span>
+          <button id="show-more" type="button" hidden>Show 10 more</button>
+        </div>
       </div>
 
       <!-- The detail of one principal. -->

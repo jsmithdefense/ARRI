@@ -68,6 +68,17 @@ Add them to the page URL, for example `index.html?mode=signin&fail=scan`.
 | `fail=server_call_endpoint_changed` | The second `explain()` call gives a model server text with "endpoint changed" at once (R5). |
 | `orphans=none` | `results()` gives no orphaned assignment (CR-17, O4). |
 | `unresolved=0` | `results()` gives `unresolved_principal_count` 0 (CR-17, O4). |
+| `limited=1` | The second principal has the tier `limited_change_access`, and its assignments have the two condition texts (CR-20, N12, N14). |
+| `conditions=unread` | `results()` gives the notice of N5 in `summary.condition_note` (CR-20, N5). |
+| `roles=unread` | `results()` gives the notice about role definitions in `summary.role_definition_note` (CR-24, W4). |
+| `roles=first` | As `roles=unread`, but only for the first scan. The next scan gives null (CR-24, W3). |
+| `roles=absent` | The summary has no key `role_definition_note` (CR-24, W4). |
+| `principals=N` | The scan finds N principals (0 to 99). `results()` gives at most the first 50 of them (CR-22, S5). |
+| `skipped=N` | `list_subscriptions()` gives `skipped` N (CR-22, F3). |
+| `subs=none` | `list_subscriptions()` gives no subscription (CR-22, F3). |
+| `command=<text>` | The `remove_command` of the orphaned assignment is this text (CR-22, T4). |
+| `report=unsaved` | `results()` gives `report_saved` false (CR-22, S10). |
+| `report=absent` | `results()` has no key `report_saved` (CR-22, S10). |
 
 Without `model=none` or `model=remote`, the fake starts with a local
 endpoint (`http://localhost:11434/v1`, model `fake-model`) and no key.
@@ -102,10 +113,10 @@ the tenant ID (rulings Y2a and G2).
 | --- | --- |
 | `status()` | `ok: true`, `signed_in: bool`, `username: str or null`, `signed_in_at: str or null`, `demo: bool` |
 | `sign_in(tenant)` | `ok: true` (only these keys). `tenant` is optional (CR-14, K5a): a GUID or a domain name; empty means none |
-| `list_subscriptions()` | `ok: true`, `subscriptions: [Subscription]` |
+| `list_subscriptions()` | `ok: true`, `subscriptions: [Subscription]`, `skipped: int` (CR-22, F3) |
 | `start_scan(ids)` | `ok: true` (only these keys) |
 | `progress()` | `ok: true`, `state: str`, `fraction: number 0..1`, `message: str`; and `error: str` only when `state` is `"error"` |
-| `results()` | `ok: true`, `summary: Summary`, `subscriptions: [SubscriptionSummary]`, `ranking_basis: str`, `principals: [ResultPrincipal]`, `orphaned_assignments: [Orphan]`, `unresolved_principal_count: int` (CR-17) |
+| `results()` | `ok: true`, `summary: Summary`, `subscriptions: [SubscriptionSummary]`, `ranking_basis: str`, `principals: [ResultPrincipal]`, `orphaned_assignments: [Orphan]`, `unresolved_principal_count: int` (CR-17), `report_saved: bool` (CR-22, S10) |
 | `principal(id)` | `ok: true`, `principal: DetailPrincipal`, `assignments: [Assignment]`, `ai: AiResult or null` (CR-13) |
 | `export_pdf()` | `ok: true`, `path: str` |
 | `model_settings()` | `ok: true`, `base_url: str`, `model: str`, `endpoint_label: "local address" or "remote" or null`, `has_key: bool`, `key_source: "environment" or "store" or null`, `overridden_by: [str]`, `providers: [Provider]` (CR-14), `provider: "ollama" or "custom" or null` (CR-14), `key_endpoint: str or null` (CR-14), `key_matches: bool` (CR-14) |
@@ -125,7 +136,8 @@ The item types (each has exactly these keys):
   `needs_api_key: bool or null`. The list is `ollama` (from the packaged
   preset), then `custom`.
 - `Summary`: `subscriptions_analyzed: int`, `total_assignments: int`,
-  `unique_roles_assigned: int`, `principals_found: int`, `ai_enrichment: bool`.
+  `unique_roles_assigned: int`, `principals_found: int`, `ai_enrichment: bool`,
+  `condition_note: str or null` (CR-20, N5), `role_definition_note: str or null` (CR-24, W4).
 - `SubscriptionSummary` (CR-17, R2): `id: str`, `name: str`,
   `assignment_count: int`, `principal_count: int`,
   `change_access_principals: int`, `full_control_principals: int`,
@@ -138,11 +150,13 @@ The item types (each has exactly these keys):
   `group_member_count: int or null`, `access_tier: str`, `breadth: str`,
   `spread: int`, `assignment_count: int`, `access_summary: str`,
   `capabilities: [str]` (CR-17, R3), `explained: bool` (CR-13, Z4d). The
-  order of the list is the order of `run_analysis` (rank order).
+  order of the list is the order of `run_analysis` (rank order). The list
+  has at most 50 items (CR-22, S5).
 - `Orphan` (CR-17, O1): `assignment_id: str`, `principal_id: str`,
   `principal_type: str`, `role: str`, `role_definition_id: str`,
   `scope: str`, `scope_type: str`, `subscription_id: str`,
-  `remove_command: str`.
+  `remove_command: str`. It holds no command when the assignment ID has a
+  character that a shell can read as a command (CR-22, T4).
 - `DetailPrincipal`: the keys of `ResultPrincipal` without `explained`, and
   `assignments: [Assignment]`.
 - `AiResult` (CR-13, Z4d; CR-15, I4): `summary: str` (the insight, in the
@@ -152,7 +166,10 @@ The item types (each has exactly these keys):
   `triggering_action: str or null`, `basis: str or null`,
   `source: str or null`, `classification_source: str or null`, `scope: str`,
   `scope_type: str`, `scope_display_name: str`, `subscription_id: str`,
-  `assignment_id: str`, `direct_user: bool` (CR-17, R4).
+  `assignment_id: str`, `direct_user: bool` (CR-17, R4),
+  `condition: Condition or null` (CR-20, N12).
+- `Condition` (CR-20, N12): `status: "limited" or "not_evaluated"`,
+  `on: [str]`, `assignable_roles: [str]`, `text: str`.
 
 `state` is one of `idle`, `signing_in`, `scanning`, `explaining` (CR-13),
 `done`, `error`.

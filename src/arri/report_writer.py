@@ -40,6 +40,8 @@ def report_assignment(a: Any, tenant_id: Optional[str] = None) -> dict[str, Any]
         "role": record.role_name,
         "classification": a.bucket,
         "access_tier": a.access_tier,
+        # None, or the result of the check (CR-20 N12). Never the raw text.
+        "condition": a.condition,
         "triggering_action": a.triggering_action or "N/A",
         "basis": a.basis,
         "source": a.source,
@@ -52,6 +54,21 @@ def report_assignment(a: Any, tenant_id: Optional[str] = None) -> dict[str, Any]
         "found_in_subscriptions": list(record.found_in_subscriptions),
         "direct_user": a.direct_user,
     }
+
+
+# The keys of one item of all_principals (CR-22 S2).
+_SHORT_KEYS = (
+    "rank",
+    "name",
+    "type",
+    "id",
+    "resolution",
+    "access_tier",
+    "breadth",
+    "spread",
+    "assignment_count",
+    "access_summary",
+)
 
 
 def report_principal(scan: Any, principal: Any) -> dict[str, Any]:
@@ -76,6 +93,12 @@ def report_principal(scan: Any, principal: Any) -> dict[str, Any]:
     }
 
 
+def report_principal_short(scan: Any, principal: Any) -> dict[str, Any]:
+    """Make the short item of one principal for all_principals (CR-22 S2)."""
+    item = report_principal(scan, principal)
+    return {key: item[key] for key in _SHORT_KEYS}
+
+
 def _role_subscriptions(
     selected_subs: list[dict[str, str]],
     all_records: list[Any],
@@ -93,13 +116,17 @@ def _role_subscriptions(
     return {role: sorted(names) for role, names in found.items()}
 
 
-def write_report(scan: Any, top_principals: list[Any]) -> str:
+def write_report(scan: Any, top_principals: list[Any], shown: Optional[int] = None) -> str:
     """
     Write a timestamped JSON report and return its path.
 
     scan is the main.ScanResult of the run. top_principals are the principals
-    of the report, in the final order. The orphan list holds each orphan of
-    the scan, also outside top_principals (CR-17 P4).
+    of the report with the full detail, in the final order. all_principals
+    has a short item of each principal of the scan (CR-22 S2). The orphan list
+    holds each orphan of the scan, also outside top_principals (CR-17 P4).
+
+    shown is the number of principals that the PDF shows and that the AI step
+    selects when the caller names none. None means all of top_principals.
 
     The folder is engine.reports_dir(): ARRI_REPORTS_DIR, or reports/ in the
     working directory. It is not in the package, because an installed package
@@ -122,11 +149,18 @@ def write_report(scan: Any, top_principals: list[Any]) -> str:
         "subscriptions_analyzed": [
             {"name": sub["name"], "id": sub["id"]} for sub in selected_subs
         ],
+        # The visible subscriptions that are not Enabled (CR-22 F3).
+        "subscriptions_skipped": getattr(scan, "subscriptions_skipped", 0),
         "total_assignments": len(scan.records),
         "unique_roles": len(scan.taxonomies),
         "principals_found": len(scan.principals),
+        "principals_shown": len(top_principals) if shown is None else min(shown, len(top_principals)),
         "unresolved_principal_count": scan.unresolved_count,
         "ranking": ranking_metadata(),
+        # The notice of CR-20 N5, or None.
+        "condition_note": scan.condition_note,
+        # The notice of CR-24 W3, or None.
+        "role_definition_note": scan.role_definition_note,
         # The tenant of the sign-in, or None (demo mode, or not known). The
         # CLI, the PDF, the GUI and the model payloads show "<tenant-id>" in
         # place of it (CR-17 J33). Only the report file keeps it.
@@ -140,6 +174,9 @@ def write_report(scan: Any, top_principals: list[Any]) -> str:
             {
                 "role": role_name,
                 "bucket": scan.taxonomies.get(role_name, "custom_or_unknown"),
+                # From the role definition alone (CR-20 N13).
+                "access_tier": scan.role_tier(role_name)[0],
+                "condition": scan.role_tier(role_name)[1],
                 "triggering_action": scan.actions.get(role_name, "") or "N/A",
                 "subscriptions": role_subscriptions.get(role_name, []),
             }
@@ -149,6 +186,7 @@ def write_report(scan: Any, top_principals: list[Any]) -> str:
         "metadata": metadata,
         "subscriptions": [dict(s) for s in scan.subscriptions],
         "principals": [report_principal(scan, p) for p in top_principals],
+        "all_principals": [report_principal_short(scan, p) for p in scan.principals],
         "role_classifications": role_classifications,
         "orphaned_assignments": [dict(o) for o in scan.orphans],
     }
@@ -164,12 +202,21 @@ def write_report(scan: Any, top_principals: list[Any]) -> str:
         metadata["report_id"] = report_id
         try:
             # Mode "x" makes the file only if it does not exist. Thus two
-            # reports in the same second cannot write the same file.
-            with output_path.open("x", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, indent=2))
-            break
+            # reports in the same second cannot write the same file. The
+            # opener makes the file private from the start (CR-21 Q2).
+            handle = open(output_path, "x", encoding="utf-8", opener=engine.private_opener)
         except FileExistsError:
             suffix += 1
+            continue
+        try:
+            with handle:
+                handle.write(json.dumps(payload, indent=2))
+        except BaseException:
+            # This call made the file. An empty or partial report must not
+            # stay (CR-21 Q4).
+            output_path.unlink(missing_ok=True)
+            raise
+        break
 
     if os.environ.get(engine.REPORTS_DIR_ENV, "").strip():
         return str(output_path)

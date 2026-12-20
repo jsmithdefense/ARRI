@@ -29,7 +29,13 @@
 
   var POLL_MS = 300;
   // The texts of the access ranking (CR-17). Python gives the same texts.
-  var TIER_LABELS = { change_access: "change access", full_control: "full control", other: "other" };
+  var TIER_LABELS = {
+    change_access: "change access",
+    full_control: "full control",
+    limited_change_access: "change access, limited by a condition",
+    other: "other",
+    read_only: "read only",
+  };
   var RESOLUTION_LABELS = { resolved: "Resolved", not_found: "Identity not found", unresolved: "Could not check" };
   var NOT_CLASSIFIED_TEXT = "Not classified: review the actions";
   var ORPHAN_NOTE =
@@ -45,11 +51,14 @@
   // The name of the Microsoft Learn page "Assign roles to groups, not
   // users". open_source() in Python knows its URL.
   var GROUPS_SOURCE = "groups_not_users";
-  // The name of the Azure Policy page of the owner flags (CR-17 L6, J26).
+  // The name of the Microsoft page of the owner flags (CR-17 J26, CR-22 O3).
   var OWNER_SOURCE = "owner_count";
   var STEP_COUNT = 6;
   // The number of principals that are ticked after a scan (CR-16 W7).
   var FIRST_TICKS = 3;
+  // The number of rows after a scan, and of the new rows for each click on
+  // Show more (CR-22 S5).
+  var ROWS_STEP = 10;
 
   var api = null;
   var started = false;
@@ -96,6 +105,13 @@
   var settingsOpen = false;
   // null: not known yet. false: no usable AI model endpoint (CR-16 W5).
   var aiUsable = null;
+  // The principals of the last results() value, the number of them that show
+  // as rows, and the number that the scan found (CR-22 S5).
+  var principalList = [];
+  var rowsShown = 0;
+  var principalsFound = 0;
+  // False when ARRI could not write the report file (CR-22 S10).
+  var reportSaved = true;
   // The principals of the results in ARRI order: [{id, name}].
   var rowOrder = [];
   var principalNames = {};
@@ -292,6 +308,7 @@
     for (var j = 0; j < ticks.length; j += 1) {
       ticks[j].disabled = busy;
     }
+    $("show-more").disabled = busy;
     $("explain").disabled = busy;
     $("confirm-send").disabled = busy;
     $("skip-ai").disabled = busy;
@@ -602,6 +619,7 @@
     clear($("sub-list"));
     subNames = {};
     show("sub-empty", false);
+    renderSkipped(0);
     maxStep = Math.min(maxStep, 1);
   }
 
@@ -623,10 +641,24 @@
     renderSteps();
   }
 
+  // Tell how many visible subscriptions are not in the list (CR-22 F3).
+  // Python gives the same texts.
+  function renderSkipped(count) {
+    var skipped = typeof count === "number" && isFinite(count) ? count : 0;
+    $("subs-skipped").textContent =
+      skipped === 1
+        ? "1 subscription is not listed, because its state is not Enabled. ARRI does not scan it."
+        : skipped > 1
+          ? skipped + " subscriptions are not listed, because their state is not Enabled. ARRI does not scan them."
+          : "";
+    show("subs-skipped", skipped > 0);
+  }
+
   function loadSubscriptions() {
     return call(api.list_subscriptions()).then(function (res) {
       var list = $("sub-list");
       clear(list);
+      renderSkipped(res.ok ? res.skipped : 0);
       if (!res.ok) {
         showError(res.error);
         refreshControls();
@@ -806,6 +838,10 @@
     show("report-failed-box", false);
     show("export-status", false);
     $("export-status").textContent = "";
+    principalList = [];
+    rowsShown = 0;
+    principalsFound = 0;
+    renderPrincipalCount();
     rowOrder = [];
     principalNames = {};
     ticked = {};
@@ -817,8 +853,55 @@
     show("results", false);
   }
 
+  // Show the number of rows that show, and the button for the next rows.
+  function renderPrincipalCount() {
+    var rest = principalList.length - rowsShown;
+    var text = "";
+    if (principalsFound === 1) {
+      text = "Showing the only principal.";
+    } else if (principalsFound > 0 && rowsShown >= principalsFound) {
+      text = "Showing all " + principalsFound + " principals.";
+    } else if (principalsFound > 0) {
+      text = "Showing " + rowsShown + " of " + principalsFound + " principals.";
+      if (rest <= 0 && reportSaved) {
+        // The page has no more rows, but the scan found more principals.
+        text += " The report file lists all of them.";
+      }
+    }
+    if (text && !reportSaved) {
+      text += " ARRI could not write the report file.";
+    }
+    $("principal-count").textContent = text;
+    $("show-more").textContent = "Show " + Math.min(ROWS_STEP, Math.max(rest, 0)) + " more";
+    show("show-more", rest > 0);
+  }
+
+  // Add the next rows below the rows that show. The open detail and the
+  // ticks stay (CR-22 S5).
+  function onShowMore() {
+    if (isBusy() || rowsShown >= principalList.length) {
+      return;
+    }
+    var body = $("principal-body");
+    var firstNew = null;
+    principalList.slice(rowsShown, rowsShown + ROWS_STEP).forEach(function (p) {
+      var row = principalRow(p);
+      firstNew = firstNew || row;
+      body.appendChild(row);
+    });
+    rowsShown = Math.min(rowsShown + ROWS_STEP, principalList.length);
+    renderPrincipalCount();
+    // A hidden button cannot keep the keyboard focus.
+    if (rowsShown >= principalList.length) {
+      firstNew.focus();
+    } else {
+      $("show-more").focus();
+    }
+  }
+
   // Read the results and show them. fresh is true after a new scan: then
-  // the first principals are ticked. Else the ticks stay.
+  // the first principals are ticked and the first rows show. Else the ticks
+  // and the rows stay.
   function loadResults(fresh) {
     return call(api.results()).then(function (res) {
       if (!res.ok) {
@@ -831,6 +914,12 @@
       $("sum-roles").textContent = formatNumber(s.unique_roles_assigned);
       $("sum-principals").textContent = formatNumber(s.principals_found);
       $("ranking-basis").textContent = res.ranking_basis || "";
+      // The notice of a failed read of the conditions (CR-20 N5).
+      $("condition-note").textContent = s.condition_note || "";
+      show("condition-note", Boolean(s.condition_note));
+      // The notice about role definitions that ARRI could not read (CR-24 W4).
+      $("role-definition-note").textContent = s.role_definition_note || "";
+      show("role-definition-note", Boolean(s.role_definition_note));
 
       // The subscriptions, in name order. The numbers are columns, not a
       // rank (CR-17 R2).
@@ -861,6 +950,11 @@
       renderOrphans(Array.isArray(res.orphaned_assignments) ? res.orphaned_assignments : [], res.unresolved_principal_count);
 
       var principals = Array.isArray(res.principals) ? res.principals : [];
+      principalList = principals;
+      reportSaved = res.report_saved !== false;
+      principalsFound =
+        typeof s.principals_found === "number" && isFinite(s.principals_found) ? s.principals_found : principals.length;
+      rowsShown = Math.min(fresh ? ROWS_STEP : Math.max(rowsShown, ROWS_STEP), principals.length);
       if (fresh) {
         ticked = {};
         principals.slice(0, FIRST_TICKS).forEach(function (p) {
@@ -872,11 +966,14 @@
       var body = $("principal-body");
       clear(body);
       selectedRow = null;
-      principals.forEach(function (p) {
+      principals.forEach(function (p, n) {
         rowOrder.push({ id: p.principal_id, name: p.display_name });
         principalNames[p.principal_id] = p.display_name;
-        body.appendChild(principalRow(p));
+        if (n < rowsShown) {
+          body.appendChild(principalRow(p));
+        }
       });
+      renderPrincipalCount();
       hasResults = true;
       closeDetail();
       showStep();
@@ -1022,6 +1119,10 @@
         }
         var tierCell = document.createElement("td");
         tierCell.appendChild(tierLabel(a.access_tier));
+        if (a.condition) {
+          // The text of the condition check (CR-20 N14).
+          tierCell.appendChild(textEl("span", a.condition.text, "block small"));
+        }
         tr.appendChild(tierCell);
         cell(tr, a.triggering_action || "N/A", "mono");
         cell(tr, a.scope_type);
@@ -1833,6 +1934,7 @@
       hideError();
       loadSubscriptions();
     });
+    $("show-more").addEventListener("click", onShowMore);
     $("export").addEventListener("click", onExport);
     $("groups-source").addEventListener("click", function () {
       openLearn(GROUPS_SOURCE);

@@ -46,7 +46,6 @@ import copy
 import math
 import os
 import re
-import shutil
 import threading
 import unicodedata
 import webbrowser
@@ -60,12 +59,14 @@ from .. import (
     keystore,
     llm_client,
     pdf_report,
+    rbac_collector,
     report_writer,
     risk_model,
     scope_utils,
     signin,
 )
 from .. import demo as _demo
+from ..main import AzureReadError
 
 # The keys that the page gets. They are the same as the success shapes of
 # tests/gui/fake_api.js (lead ruling G3).
@@ -76,6 +77,8 @@ _SUMMARY_KEYS = (
     "unique_roles_assigned",
     "principals_found",
     "ai_enrichment",
+    "condition_note",
+    "role_definition_note",
 )
 # The R2 items of the subscriptions (CR-17 G4). The order is by name.
 _SUBSCRIPTION_KEYS = (
@@ -107,6 +110,7 @@ _ASSIGNMENT_KEYS = (
     "role_name",
     "classification",
     "access_tier",
+    "condition",
     "triggering_action",
     "basis",
     "source",
@@ -385,7 +389,10 @@ class _GuiCore:
             return _error(self._clean(_without_text(_text(exc), typed)))
 
     def list_subscriptions(self) -> dict[str, Any]:
-        """Give the id, name and state of each visible subscription."""
+        """
+        Give the id, name and state of each Enabled subscription, and the
+        number of the visible subscriptions with another state (skipped).
+        """
         try:
             with self._lock:
                 if self._job["state"] in _BUSY_STATES:
@@ -409,13 +416,16 @@ class _GuiCore:
                 )
             with self._lock:
                 self._sub_ids = [s["id"] for s in subs]
-            return {"ok": True, "subscriptions": subs}
+            return {"ok": True, "subscriptions": subs, "skipped": rbac_collector.skipped_count(found)}
         except signin.SignInError as exc:
             return _error(self._clean(f"{_text(exc)} In this window, click Sign in."))
         except Exception as exc:  # noqa: BLE001
-            if isinstance(exc, RuntimeError) and str(exc) == analysis_api.NO_SUBSCRIPTIONS_TEXT:
+            if isinstance(exc, RuntimeError) and str(exc).startswith(analysis_api.NO_SUBSCRIPTIONS_TEXT):
                 # The shared text names CLI commands. Name GUI actions (K6a).
-                return _error(_GUI_NO_SUBS_TEXT)
+                # Keep the line about the skipped subscriptions (CR-22 F3).
+                return _error(_GUI_NO_SUBS_TEXT + str(exc)[len(analysis_api.NO_SUBSCRIPTIONS_TEXT):])
+            if isinstance(exc, AzureReadError):
+                return _error(self._clean(_text(exc)))
             return _error(self._clean(f"ARRI cannot list the subscriptions: {_text(exc)}"))
 
     def start_scan(self, ids: Any) -> dict[str, Any]:
@@ -486,6 +496,8 @@ class _GuiCore:
                     "principals": principals,
                     "orphaned_assignments": copy.deepcopy(result["orphaned_assignments"]),
                     "unresolved_principal_count": result["unresolved_principal_count"],
+                    # False when ARRI could not write the report file (CR-22 S10).
+                    "report_saved": bool(result["report_path"]),
                 }
             )
         except Exception as exc:  # noqa: BLE001
@@ -561,7 +573,8 @@ class _GuiCore:
                 # A report of an older ARRI version (CR-17 R6).
                 return _error(str(exc))
             if made.resolve() != target.resolve():
-                shutil.copyfile(made, target)
+                # resolve(): a link stays a link, and its target gets the PDF.
+                engine.replace_private_file(target.resolve(), made.read_bytes())
             return {"ok": True, "path": str(target)}
         except Exception as exc:  # noqa: BLE001
             return _error(self._clean(f"ARRI cannot export the PDF: {_text(exc)}"))
@@ -1047,6 +1060,9 @@ class _GuiCore:
             return f"The AI summary did not complete: {_text(exc)}"
         if isinstance(exc, signin.SignInError):
             return f"{_text(exc)} In this window, click Sign in."
+        if isinstance(exc, AzureReadError):
+            # The text is for the user (CR-22 F1, F5).
+            return _text(exc)
         return f"The scan did not complete: {_text(exc)}"
 
     def _sign_in_job(self, tenant: Optional[str]) -> None:
@@ -1104,7 +1120,14 @@ class _GuiCore:
         # The CLI prints the scan lines. The GUI shows only its progress bar
         # (K7a).
         with analysis_api.quiet_output():
-            result = analysis_api.run_analysis(ids, save_report=True, progress=on_progress)
+            # The page can show more than the first principals (CR-22 S5).
+            result = analysis_api.run_analysis(
+                ids,
+                top_n=risk_model.DETAIL_LIMIT,
+                shown=risk_model.SHOWN_FIRST,
+                save_report=True,
+                progress=on_progress,
+            )
         view = self._make_view(result)
         with self._lock:
             self._result = view
@@ -1447,7 +1470,10 @@ class GuiApi:
         raise NotImplementedError
 
     def list_subscriptions(self) -> dict[str, Any]:
-        """Give the id, name and state of each visible subscription."""
+        """
+        Give the id, name and state of each Enabled subscription, and the
+        number of the visible subscriptions with another state (skipped).
+        """
         raise NotImplementedError
 
     def start_scan(self, ids: Any) -> dict[str, Any]:

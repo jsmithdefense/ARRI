@@ -5,28 +5,36 @@ import contextlib
 import sys
 import json
 import math
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, NoReturn, Optional
 
-from azure.core.exceptions import ClientAuthenticationError
+from azure.core.exceptions import AzureError, ClientAuthenticationError
 from azure.mgmt.authorization import AuthorizationManagementClient
 
 from . import signin
 from .ai_enrichment import model_setup_note, run_ai_enrichment
 from .config_loader import load_risk_config, print_weights_notice
+from .models import UNKNOWN_ROLE
 from .pdf_report import generate_pdf_report
 from .rbac_collector import (
-    build_role_definition_lookup,
     collect_role_assignments,
+    definition_guid,
     enumerate_subscriptions,
+    has_permission_data,
+    read_role_definitions,
     select_subscriptions_interactive,
+    skipped_count,
+    skipped_line,
 )
 from .risk_model import (
+    CONDITIONS_NOT_READ_TEXT,
     DEFAULT_BUCKET,
+    DETAIL_LIMIT,
     DIRECT_USER_NOTE,
     DIRECT_USER_SOURCE,
     EQUAL_RANK_TEXT,
@@ -42,29 +50,36 @@ from .risk_model import (
     POLICY_TOO_MANY_OWNERS,
     RANKING_BASIS_TEXT,
     RESOLVED,
+    SHOWN_FIRST,
     TIER_LABELS,
     TIER_ORDER,
     UNRESOLVED,
     access_summary,
     access_tier,
+    checked_tier,
     classify_records,
     dedupe_records,
+    higher_access,
     member_count_text,
     order_by_name,
     display_orphan,
+    found_line,
     orphan_lines,
     orphaned_assignments,
     owner_flag_text,
     rank_principals,
     resolution_label,
+    role_definition_note,
+    shown_line,
     subscription_summaries,
 )
 from .scope_utils import extract_scope_display_name, guid_group_names, mask_tenant
 from .report_writer import write_report
+from .role_conditions import RoleConditions
 from .role_taxonomy_generator import resolve_role_classification
 
 
-def build_runtime_taxonomy(records, authz, subscription_id, analyst_taxonomy):
+def build_runtime_taxonomy(records, definitions, analyst_taxonomy):
     """
     Build runtime classification data only for assigned roles.
 
@@ -82,13 +97,7 @@ def build_runtime_taxonomy(records, authz, subscription_id, analyst_taxonomy):
             resolve_role_classification dict (bucket, trigger, basis,
             source, classification_source)
     """
-    scope = f"/subscriptions/{subscription_id}"
-
-    role_defs = {
-        rd.role_name: rd
-        for rd in authz.role_definitions.list(scope)
-        if getattr(rd, "role_name", None)
-    }
+    role_defs = {rd.role_name: rd for rd in definitions if getattr(rd, "role_name", None)}
 
     assigned_roles = {r.role_name for r in records}
     taxonomy = {}
@@ -378,13 +387,16 @@ def print_subscription_table(subscriptions: list[dict[str, Any]]) -> None:
 def print_assigned_role_classifications(
     runtime_taxonomy: dict[str, str],
     runtime_actions: dict[str, str],
+    role_access: Optional[dict[str, tuple]] = None,
 ) -> None:
     """
     Print each assigned role and the reason for its classification.
 
-    The roles of the tier change_access come first, then full_control, then
-    the other roles (CR-17 A1). Inside one tier, the order is by role name.
+    The order is the order of the tiers, then the role name (CR-17 A1).
+    role_access gives the tier of each role from its definition (CR-20 N13).
     """
+    role_access = role_access or {}
+
     print("Assigned roles:")
     print()
     print(f"{'Role':<45} {'Classification':<28} {'Reason'}")
@@ -392,7 +404,10 @@ def print_assigned_role_classifications(
 
     rows = sorted(
         runtime_taxonomy.items(),
-        key=lambda item: (TIER_ORDER.index(access_tier(item[1])), item[0].lower()),
+        key=lambda item: (
+            TIER_ORDER.index(role_access.get(item[0], (access_tier(item[1]),))[0]),
+            item[0].lower(),
+        ),
     )
 
     for role, bucket in rows:
@@ -408,7 +423,7 @@ def analyze_subscription(
     credential: Any,
     cfg,
     client_factory=None,
-) -> tuple[list, dict, dict, dict]:
+) -> tuple[list, dict, dict, dict, dict, bool]:
     """
     Analyze one subscription.
 
@@ -416,26 +431,121 @@ def analyze_subscription(
     AuthorizationManagementClient. Demo mode gives the fake demo client.
 
     Returns:
-        (records, taxonomy, actions, classifications). See
-        build_runtime_taxonomy for the last three.
+        (records, taxonomy, actions, classifications, role_access,
+        conditions_read). See build_runtime_taxonomy for the dicts 2 to 4.
+        role_access: role_name -> (tier, condition) from the role definition
+        alone (CR-20 N13). conditions_read is False when the read of the
+        conditions in the role definitions failed (CR-20 N5).
     """
     print(f"\nAnalyzing subscription: {subscription_name} ({subscription_id})")
     
     factory = client_factory or AuthorizationManagementClient
     authz = factory(credential, subscription_id)
-    role_lookup = build_role_definition_lookup(authz, subscription_id)
-    records = collect_role_assignments(authz, subscription_id, role_lookup)
-    
+    # Read the assignments first: the read of the role definitions must know
+    # the roles that they use (CR-20 N30).
+    records = collect_role_assignments(authz, subscription_id, {})
+    used = {definition_guid(r.role_definition_id) for r in records if r.role_definition_id}
+    definitions, conditions_read = read_role_definitions(
+        factory, credential, subscription_id, authz, lambda found: used - {definition_guid(d.id) for d in found}
+    )
+    names = {definition_guid(d.id): d.role_name for d in definitions if d.id and d.role_name}
+    records = [replace(r, role_name=names.get(definition_guid(r.role_definition_id), UNKNOWN_ROLE)) for r in records]
+
     runtime_taxonomy, runtime_actions, runtime_classifications = build_runtime_taxonomy(
         records,
-        authz,
-        subscription_id,
+        definitions,
         cfg.role_taxonomy,
     )
-    
+
+    # Check the conditions here, because a list of roles is valid only with
+    # the role definitions of this subscription (CR-20 N8).
+    conditions = RoleConditions(definitions)
+    role_access: dict = {}
+    for role, rd_id in {(r.role_name, r.role_definition_id) for r in records}:
+        check = conditions.check(rd_id)
+        basis = runtime_classifications[role]["basis"]
+        access = (checked_tier(runtime_taxonomy[role], check, basis), check.info)
+        role_access[role] = higher_access(role_access.get(role, access), access)
+    # build_runtime_taxonomy also finds a definition by its role name (CR-24 W1).
+    usable = {d.role_name: has_permission_data(d) for d in definitions if d.role_name}
+    records = [
+        replace(
+            r,
+            definition_usable=usable.get(r.role_name, False),
+            check=conditions.check(r.role_definition_id, r.condition, r.condition_version),
+        )
+        for r in records
+    ]
+
     print(f"  Found {len(records)} role assignments across {len(runtime_taxonomy)} roles")
     
-    return records, runtime_taxonomy, runtime_actions, runtime_classifications
+    return records, runtime_taxonomy, runtime_actions, runtime_classifications, role_access, conditions_read
+
+
+class AzureReadError(RuntimeError):
+    """
+    A read of Azure failed. The text is for the user (CR-22 F1, F5).
+
+    The text gives only the HTTP status and the error code of Azure. It never
+    has the Azure message, because that message can hold object IDs. The
+    original exception is the __cause__.
+    """
+
+
+class SubscriptionListError(AzureReadError):
+    """ARRI could not list the subscriptions (CR-22 F5, F6)."""
+
+    def __init__(self, cause: AzureError) -> None:
+        if isinstance(cause, ClientAuthenticationError):
+            advice = "Sign in again."
+        else:
+            advice = "Check the network connection, or try again later."
+        super().__init__(f"ARRI could not list the subscriptions: {_azure_reason(cause)}. {advice}")
+
+
+class SubscriptionReadError(AzureReadError):
+    """
+    ARRI could not read one subscription (CR-22 F1, F4, F6).
+
+    in_scan is False for the read of one role, outside a scan (F5).
+    """
+
+    def __init__(self, sub: dict[str, str], cause: AzureError, in_scan: bool = True) -> None:
+        refused = isinstance(cause, ClientAuthenticationError)
+        if not in_scan:
+            advice = "Sign in again, or select a different subscription." if refused else "Try again later."
+        elif refused:
+            advice = "The scan stopped and wrote no report. Sign in again, or select other subscriptions."
+        else:
+            advice = (
+                "The scan stopped and wrote no report. Select only subscriptions on which the account has "
+                "Reader, or try again later."
+            )
+        super().__init__(
+            f"ARRI could not read the subscription \"{sub['name']}\" ({sub['id']}): {_azure_reason(cause)}. {advice}"
+        )
+
+
+def is_sign_in_failure(exc: AzureError) -> bool:
+    """
+    Return True if the sign-in itself failed, before an answer of Azure
+    (CR-22 F4). With an HTTP status, Azure refused one read: for example a
+    subscription of a different tenant gives 401.
+    """
+    return isinstance(exc, ClientAuthenticationError) and not isinstance(getattr(exc, "status_code", None), int)
+
+
+def _azure_reason(exc: AzureError) -> str:
+    """Give "HTTP <status> <error code>", or the class name without a status (CR-22 F1)."""
+    status = getattr(exc, "status_code", None)
+    if not isinstance(status, int):
+        return type(exc).__name__
+    code = getattr(getattr(exc, "error", None), "code", None)
+    # An error code is one word, for example AuthorizationFailed. Another
+    # value can be a message, so it does not show.
+    if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,99}", code):
+        return f"HTTP {status} {code}"
+    return f"HTTP {status}"
 
 
 @dataclass
@@ -460,6 +570,27 @@ class ScanResult:
     orphans: list
     unresolved_count: int
     tenant_id: Optional[str] = None
+    # role_name -> (tier, condition) from the role definition (CR-20 N13).
+    role_access: dict = field(default_factory=dict)
+    # CONDITIONS_NOT_READ_TEXT, or None when all reads were good (CR-20 N5).
+    condition_note: Optional[str] = None
+    # The text of risk_model.role_definition_note, or None (CR-24 W3).
+    role_definition_note: Optional[str] = None
+    # The number of visible subscriptions that are not Enabled (CR-22 F3).
+    subscriptions_skipped: int = 0
+
+    def role_tier(self, role: str) -> tuple:
+        """
+        Give the (tier, condition) of a role from its definition (CR-20 N13).
+
+        Without role_access, the tier comes from the bucket and its basis
+        (N33, CR-22 R3).
+        """
+        basis = self.classifications.get(role, {}).get("basis")
+        return self.role_access.get(role) or (
+            checked_tier(self.taxonomies.get(role, DEFAULT_BUCKET), None, basis),
+            None,
+        )
 
     def name(self, principal_id: str) -> str:
         return str(self.facts.get(principal_id, {}).get("name") or principal_id)
@@ -516,6 +647,7 @@ def run_scan(
     tenant_id: Optional[str] = None,
     progress: Optional[Callable[[float, float, str], None]] = None,
     wrap: Optional[Callable[[], Any]] = None,
+    subscriptions_skipped: int = 0,
 ) -> ScanResult:
     """
     Do the scan: collect, keep each assignment once, classify, rank, and
@@ -533,6 +665,12 @@ def run_scan(
       one call per principal ("Checking principals (n of N)", CR-17 P4).
     - wrap() gives a context manager for each step that prints. The
       analysis API uses it to send the printed lines to stderr.
+    - subscriptions_skipped goes to the result. It changes no step.
+
+    When Azure refuses a read of one subscription, the scan stops with
+    SubscriptionReadError (CR-22 F1): a result without that subscription
+    would hide its principals. A failure of the sign-in itself goes to the
+    caller (F4).
     """
     resolver = resolver or resolve_principal
     member_lookup = member_lookup or get_group_member_count
@@ -550,20 +688,48 @@ def run_scan(
     taxonomies: dict = {}
     actions: dict = {}
     classifications: dict = {}
+    role_access: dict = {}
+    # The roles with a usable definition in the subscription of an assignment.
+    usable_roles: set[str] = set()
+    condition_note: Optional[str] = None
     for sub in selected_subs:
         report(f"Analyzing {sub['name']}")
-        with wrap():
-            records, taxonomy, acts, classes = analyze_subscription(
-                sub["id"], sub["name"], credential, cfg, client_factory=client_factory
-            )
+        try:
+            with wrap():
+                records, taxonomy, acts, classes, access, conditions_read = analyze_subscription(
+                    sub["id"], sub["name"], credential, cfg, client_factory=client_factory
+                )
+        except AzureError as exc:
+            if is_sign_in_failure(exc):
+                raise
+            raise SubscriptionReadError(sub, exc) from exc
         collected.extend(records)
-        taxonomies.update(taxonomy)
-        actions.update(acts)
-        classifications.update(classes)
+        usable = {r.role_name for r in records if r.definition_usable}
+        for role, pair in access.items():
+            # The data of a definition that is not usable must not replace
+            # the data of a usable one, in each order (CR-24 R2, R9).
+            if role in usable_roles and role not in usable:
+                continue
+            if role in usable and role not in usable_roles:
+                role_access.pop(role, None)
+            taxonomies[role] = taxonomy[role]
+            actions[role] = acts[role]
+            classifications[role] = classes[role]
+            role_access[role] = higher_access(role_access.get(role, pair), pair)
+        usable_roles |= usable
+        if not conditions_read:
+            condition_note = CONDITIONS_NOT_READ_TEXT
 
     # An assignment at a management group or at root comes back from the
     # list of each subscription. Keep it once (CR-17 S4).
     records = dedupe_records(collected)
+    # A role name that no record uses now is not an assigned role: one
+    # subscription can know a role that an other one does not (CR-20 N36).
+    assigned = {r.role_name for r in records}
+    taxonomies, actions, classifications, role_access = (
+        {role: value for role, value in data.items() if role in assigned}
+        for data in (taxonomies, actions, classifications, role_access)
+    )
 
     # Classify against the runtime taxonomy, not the static config taxonomy.
     # Each role went through resolve_role_classification.
@@ -610,10 +776,16 @@ def run_scan(
         classified=classified,
         principals=principals,
         facts=facts,
-        subscriptions=subscription_summaries(classified, selected_subs),
+        subscriptions=subscription_summaries(classified, selected_subs, resolutions),
         orphans=orphaned_assignments(principals, resolutions, tenant_id),
         unresolved_count=sum(1 for r in resolutions.values() if r == UNRESOLVED),
         tenant_id=tenant_id,
+        role_access=role_access,
+        condition_note=condition_note,
+        # An assignment counts when ARRI ranked it without a usable
+        # definition of its role (CR-24 R1).
+        role_definition_note=role_definition_note(sum(r.role_name not in usable_roles for r in records)),
+        subscriptions_skipped=subscriptions_skipped,
     )
 
 
@@ -664,7 +836,7 @@ def print_principals(scan: ScanResult, principals: list) -> None:
             member = f" | Members = {member_count_text(scan.member_count(p.principal_id))}"
         print(
             f"  Type = {p.principal_type} | ID = {p.principal_id} | "
-            f"Assignments = {p.assignment_count}{member} | Capabilities = {caps}"
+            f"Assignments = {p.assignment_count}{member} | Other capabilities = {caps}"
         )
         for a in p.assignments:
             r = a.record
@@ -683,6 +855,8 @@ def print_principals(scan: ScanResult, principals: list) -> None:
                     f"Sub = ...{r.subscription_id[-8:]}"
                 )
             )
+            if a.condition:
+                print(scan.mask(f"    {a.condition['text']}"))
         print()
     print(EQUAL_RANK_TEXT)
     print()
@@ -692,6 +866,11 @@ def _fail(message: str) -> NoReturn:
     """Print one error message on stderr. Stop with exit code 1."""
     print(f"\nError: {message}", file=sys.stderr)
     sys.exit(1)
+
+
+def _fail_sign_in(exc: ClientAuthenticationError) -> NoReturn:
+    """Stop because Azure refused the sign-in: at the subscription list or in the scan (CR-22 F2)."""
+    _fail(f"Azure did not accept the sign-in: {exc}")
 
 
 def _login_command(tenant: str | None) -> None:
@@ -877,8 +1056,10 @@ def _run() -> None:
         credential = _sign_in_for_scan()
         try:
             available_subs = enumerate_subscriptions(credential)
-        except ClientAuthenticationError as exc:
-            _fail(f"Azure did not accept the sign-in: {exc}")
+        except AzureError as exc:
+            if is_sign_in_failure(exc):
+                _fail_sign_in(exc)
+            raise SubscriptionListError(exc) from exc
         client_factory = AuthorizationManagementClient
         resolver = resolve_principal
         member_lookup = get_group_member_count
@@ -895,6 +1076,9 @@ def _run() -> None:
 
     if not available_subs:
         print("No active subscriptions found.")
+        skipped = skipped_line(skipped_count(available_subs))
+        if skipped:
+            print(skipped)
         if not args.demo:
             # A sign-in with no --tenant can go to a tenant that has no
             # subscriptions. The message must tell the user what to do.
@@ -931,16 +1115,20 @@ def _run() -> None:
         if tty and message.startswith("Checking principals"):
             print(f"\r{message}", end="", flush=True)
 
-    scan = run_scan(
-        selected_subs,
-        credential,
-        cfg,
-        client_factory=client_factory,
-        resolver=resolver,
-        member_lookup=member_lookup,
-        tenant_id=tenant_id,
-        progress=on_progress,
-    )
+    try:
+        scan = run_scan(
+            selected_subs,
+            credential,
+            cfg,
+            client_factory=client_factory,
+            resolver=resolver,
+            member_lookup=member_lookup,
+            tenant_id=tenant_id,
+            progress=on_progress,
+            subscriptions_skipped=skipped_count(available_subs),
+        )
+    except ClientAuthenticationError as exc:
+        _fail_sign_in(exc)
     if scan.principals:
         if tty:
             print()
@@ -959,18 +1147,31 @@ def _run() -> None:
 
     print_subscription_table(scan.subscriptions)
 
-    top_principals = scan.principals[:10]
+    top_principals = scan.principals[:SHOWN_FIRST]
+    total_principals = len(scan.principals)
 
-    if not args.quiet:
-        print_assigned_role_classifications(scan.taxonomies, scan.actions)
+    if args.quiet:
+        count_line = found_line(total_principals)
+    else:
+        print_assigned_role_classifications(scan.taxonomies, scan.actions, scan.role_access)
         print_principals(scan, top_principals)
+        count_line = shown_line(len(top_principals), total_principals)
+    if count_line:
+        print(count_line)
+        print()
 
     print_orphan_section(scan.orphans, scan.unresolved_count, scan.mask_ids())
 
-    report_path = write_report(scan, top_principals)
+    # The report file has the detail of more principals than the terminal
+    # shows (CR-22 S3).
+    report_path = write_report(scan, scan.principals[:DETAIL_LIMIT], shown=SHOWN_FIRST)
     # This line tells the user how ARRI ranks (CR-17 A9). Print it before
     # the AI step, also with --quiet.
     print(RANKING_BASIS_TEXT)
+    if scan.condition_note:
+        print(scan.condition_note)
+    if scan.role_definition_note:
+        print(scan.role_definition_note)
     print(f"Report saved to {report_path}")
     names = {(p.principal_id, p.principal_type): scan.name(p.principal_id) for p in top_principals}
     run_ai_enrichment(

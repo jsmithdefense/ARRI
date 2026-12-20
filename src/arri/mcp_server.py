@@ -46,7 +46,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Callable, Optional
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import PromptError, ToolError
@@ -59,6 +59,7 @@ from .analysis_api import demo_mode as _demo_mode
 from .analysis_api import run_analysis as _run_analysis
 from .config_loader import LLM_CONFIG_ENV, load_llm_defaults
 from .llm_client import LLMConfig, LLMError, operator_base_url, resolve_config
+from .main import AzureReadError
 from .pdf_report import generate_pdf_report
 from .report_writer import OldReportError, check_report_format
 from .risk_model import (
@@ -69,8 +70,9 @@ from .risk_model import (
     TIER_ORDER,
     TIER_SOURCE,
     access_tier,
+    display_orphan,
 )
-from .scope_utils import report_mask_ids
+from .scope_utils import mask_value, report_mask_ids
 
 # The server puts this text in the instructions and in each tool description.
 # Thus the full list goes to the client with each initialize and tools/list.
@@ -127,8 +129,9 @@ mcp = FastMCP(
         "Azure RBAC access analysis. Enumerates role assignments, classifies "
         "roles by what their permissions actually allow, and ranks principals "
         "by their access. The rank keys are the tier (change access, then "
-        "full control, then other), the breadth (the widest scope of that "
-        "tier) and the spread (the number of scopes at that tier and breadth). "
+        "full control, then change access that a condition limits, then "
+        "other, then read only), the breadth (the widest scope of that tier) and the spread "
+        "(the number of scopes at that tier and breadth). "
         "Equal keys give an equal rank. It also lists the assignments of "
         "deleted principals (Identity not found). "
         "Use azure_rbac_most_access for 'who has the most access', azure_rbac_analyze "
@@ -149,8 +152,12 @@ mcp = FastMCP(
     name="capability_taxonomy",
     description=(
         "The complete set of role capability classifications this server can "
-        "return, each with its meaning and its access tier. Also the two "
-        "named tiers (change_access, full_control) and their Microsoft source. "
+        "return, each with its meaning and its access tier. Also the list of "
+        "the tiers, and the Microsoft source of change_access and full_control. "
+        "The classification read_only gets the tier read_only only when each "
+        "action of the role ends with /read and no action names a key, a secret "
+        "or a token or has a wildcard (except */read and "
+        "Microsoft.Authorization/*/read); else its tier is other. "
         "Use this to interpret any 'classification' or 'access_tier' field."
     ),
     mime_type="application/json",
@@ -163,7 +170,9 @@ def capability_taxonomy() -> dict[str, Any]:
             for bucket, description in CAPABILITY_BUCKETS.items()
         ],
         # The tiers, the most access first (CR-17 A1). Each bucket that is
-        # not named here is tier "other".
+        # not named here is tier "other". The limited tier has no bucket,
+        # because it comes from a condition (CR-20 N14). The tier read_only
+        # has no bucket, because it also needs the basis (CR-22 R3).
         "tiers": [
             {"name": tier, "label": TIER_LABELS[tier], "bucket": TIER_BUCKETS.get(tier)}
             for tier in TIER_ORDER
@@ -216,6 +225,40 @@ def _progress_reporter(ctx: Context):
     return report
 
 
+def _with_clear_errors(function: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> dict[str, Any]:
+    """
+    Call the function. Change an AzureReadError to a ToolError (CR-22 F2, F5).
+
+    For another exception, the MCP library writes the traceback to the log.
+    That traceback has the Azure message, which can hold object IDs.
+    """
+    try:
+        return function(*args, **kwargs)
+    except AzureReadError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _mask_tenant_ids(result: dict[str, Any]) -> dict[str, Any]:
+    """
+    Give a copy of a run_analysis result with "<tenant-id>" in place of each
+    tenant ID (CR-21 Q3).
+
+    The MCP client can send the result to a model provider. run_analysis
+    keeps the full values, because the GUI and the report file need them.
+    """
+    tenant_ids = report_mask_ids(
+        {
+            "metadata": {"tenant_id": (result["summary"].get("signed_in_as") or {}).get("tenant_id")},
+            "principals": result["principals"],
+            "orphaned_assignments": result["orphaned_assignments"],
+        }
+    )
+    # display_orphan reads the full assignment ID. Thus it runs before the
+    # mask of the other data.
+    orphans = [display_orphan(o, tenant_ids) for o in result["orphaned_assignments"]]
+    return mask_value({**result, "orphaned_assignments": orphans}, tenant_ids)
+
+
 @mcp.tool(
     name="azure_rbac_analyze",
     annotations=_ANALYZE_TOOL,
@@ -250,6 +293,7 @@ async def azure_rbac_analyze(
     await ctx.info("Starting Azure RBAC analysis")
 
     result = await asyncio.to_thread(
+        _with_clear_errors,
         _run_analysis,
         _default_subscription_ids(subscription_id),
         top_n=top_n,
@@ -263,7 +307,7 @@ async def azure_rbac_analyze(
         f"Analyzed {summary['subscriptions_analyzed']} subscription(s), "
         f"{summary['total_assignments']} assignments. Report: {result['report_id']}"
     )
-    return result
+    return _mask_tenant_ids(result)
 
 
 @mcp.tool(
@@ -272,13 +316,18 @@ async def azure_rbac_analyze(
     description=(
         "Return the principals with the most access across all accessible "
         "subscriptions, in rank order. The rank keys are the tier (change "
-        "access, then full control, then other), then the breadth (the widest "
+        "access, then full control, then change access that a condition "
+        "limits, then other, then read only), then the breadth (the widest "
         "scope of that tier: root, management group, subscription, resource "
         "group, resource), then the spread (the number of scopes at that tier "
-        "and breadth). Microsoft defines the two tiers and the scope "
-        "hierarchy. Tier before scope is ARRI's choice. ARRI does not expand "
-        "groups (it does not count group members), and it does not read PIM "
-        "eligible assignments, deny assignments or conditions. Use this to "
+        "and breadth). Microsoft defines the tiers change access and full "
+        "control, and the scope hierarchy. The limited tier, the read only "
+        "tier and tier before scope are ARRI's choice. ARRI ranks by a "
+        "condition only when the condition is a list of the roles that the "
+        "holder can assign. ARRI ranks standing access that is assigned "
+        "directly: it does not expand groups (it does not count group "
+        "members), and it does not read PIM eligible assignments or deny "
+        "assignments. Use this to "
         "answer 'who has too much access'. Each "
         "returned assignment carries a classification. Read-only. "
         + _VOCABULARY_NOTE
@@ -301,14 +350,25 @@ async def azure_rbac_most_access(
     # This is the analysis of azure_rbac_analyze, with no report file. Thus
     # the two tools always agree on the ranks.
     result = await asyncio.to_thread(
+        _with_clear_errors,
         _run_analysis,
         _default_subscription_ids(subscription_id),
         top_n=limit,
         resolve_names=True,
         progress=_progress_reporter(ctx),
     )
+    result = _mask_tenant_ids(result)
 
-    out: dict[str, Any] = {"principals": result["principals"]}
+    out: dict[str, Any] = {
+        "principals": result["principals"],
+        # The list can be shorter than the scan (CR-22 S11).
+        "principals_found": result["summary"]["principals_found"],
+        "subscriptions_skipped": result["summary"]["subscriptions_skipped"],
+        # The notice of CR-20 N5, or None.
+        "condition_note": result["summary"]["condition_note"],
+        # The notice of CR-24 W3, or None.
+        "role_definition_note": result["summary"]["role_definition_note"],
+    }
     # Outside demo mode, tell the client which account the analysis used.
     if "signed_in_as" in result["summary"]:
         out["signed_in_as"] = result["summary"]["signed_in_as"]
@@ -341,6 +401,7 @@ async def azure_rbac_explain_role(
 
     subs = _default_subscription_ids(subscription_id)
     return await asyncio.to_thread(
+        _with_clear_errors,
         _explain_role,
         role_name,
         subs[0] if subs else None,
@@ -468,7 +529,7 @@ async def azure_rbac_enrich(
     ],
     principal_ids: Annotated[
         Optional[list[str]],
-        Field(description="Principal ids from the report. Omit to select every principal in the report."),
+        Field(description="Principal ids from the report. Omit to select the principals that the report shows first (metadata.principals_shown). For a report from azure_rbac_analyze, these are all of them."),
     ] = None,
     dry_run: Annotated[
         bool,
@@ -523,7 +584,8 @@ _ACCESS_INSIGHT_LINE = (
         "Give the ARRI insight instructions and the data of a saved report to "
         "your own model, so that it describes what each principal can do. It "
         "makes no model call and writes no file. Omit principal_id to include "
-        "every principal in the report."
+        "the principals that the report shows first (metadata.principals_shown). "
+        "For a report from azure_rbac_analyze, these are all of them."
     ),
 )
 def access_insight(
@@ -533,7 +595,7 @@ def access_insight(
     ],
     principal_id: Annotated[
         Optional[str],
-        Field(description="One principal id from the report. Omit for every principal."),
+        Field(description="One principal id from the report. Omit to include the principals that the report shows first (metadata.principals_shown). For a report from azure_rbac_analyze, these are all of them."),
     ] = None,
 ) -> str:
     """

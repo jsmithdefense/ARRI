@@ -19,6 +19,10 @@ from typing import Any, Iterable, Optional
 # part after the name (CR-17 S1).
 _MANAGEMENT_GROUP = re.compile(r"/providers/microsoft\.management/managementgroups/([^/]+)/?")
 
+# A resource of a subscription that has no resource group: the provider, then
+# one or more pairs of a type and a name (CR-23 P1).
+_SUBSCRIPTION_RESOURCE = re.compile(r"/subscriptions/[^/]+/providers/[^/]+(?:/[^/]+/[^/]+)+/?")
+
 # The display name of the root scope "/" (CR-17 S2).
 ROOT_DISPLAY_NAME = "Root (/)"
 # The display name of the root management group. Its ID is the tenant ID
@@ -125,7 +129,8 @@ def classify_scope(scope: str) -> str:
         return "management_group"
 
     if "/resourcegroups/" not in scope:
-        return "subscription"
+        # Some resources are directly in a subscription (CR-23 P1).
+        return "resource" if _SUBSCRIPTION_RESOURCE.fullmatch(scope) else "subscription"
 
     if "/providers/" not in scope:
         return "resource_group"

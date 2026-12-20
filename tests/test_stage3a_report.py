@@ -43,8 +43,10 @@ _spec.loader.exec_module(js)
 # The key sets of v0.3.0 (CR-17 R1 to R5). The score and severity keys are
 # removed. The principal and assignment sets are the keys that must be there;
 # other keys are allowed (for example found_in_subscriptions, S4).
-_TOP_KEYS = {"metadata", "subscriptions", "principals", "role_classifications", "orphaned_assignments"}
+_TOP_KEYS = {"metadata", "subscriptions", "principals", "role_classifications", "orphaned_assignments", "all_principals"}  # CR-22 S2
 _META_KEYS = {"generated_timestamp", "subscriptions_analyzed", "total_assignments", "unique_roles", "report_format", "ranking"}
+# CR-22 S2, F3
+_META_KEYS |= {"principals_shown", "subscriptions_skipped"}
 _PRINCIPAL_KEYS = {
     "rank", "name", "type", "id", "resolution", "member_count", "access_tier", "breadth", "spread",
     "assignment_count", "access_summary", "capabilities", "assignments",
@@ -54,7 +56,8 @@ _ASSIGNMENT_KEYS = {
     "scope", "scope_type", "subscription_id", "direct_user",
 }
 _REMOVED_KEYS = {"severity", "score", "cumulative_score", "riskiest_role", "scoring", "subscription_risk_ranking"}
-_ROLE_KEYS = {"role", "bucket", "triggering_action"}
+# CR-20 N13 adds access_tier and condition.
+_ROLE_KEYS = {"role", "bucket", "triggering_action", "access_tier", "condition"}
 
 
 def _run(stdin: str = js.NO_MODEL_INPUT, **kwargs):

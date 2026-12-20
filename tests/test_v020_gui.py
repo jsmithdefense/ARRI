@@ -447,7 +447,7 @@ def _fake_result(report_path: Path | None) -> dict:
                     "flag": "single_owner",
                     "policy": "There should be more than one owner assigned to your subscription",
                     "basis": "microsoft_rule",
-                    "source": "https://learn.microsoft.com/azure/governance/policy/samples/pci-dss-3-2-1#requirement-7",
+                    "source": "https://learn.microsoft.com/azure/defender-for-cloud/recommendations-reference-identity-access",
                 }],
                 "direct_user_assignments": 0,
             },
@@ -1278,7 +1278,8 @@ def test_y2f_results_keep_run_analysis_data_and_order(ctx) -> None:
 
 def test_y2f_results_demo_order_is_run_analysis_order(ctx) -> None:
     ctx.mp.setenv("ARRI_DEMO", "1")
-    direct = analysis_api.run_analysis([DEMO_SUB_1], save_report=False)
+    # CR-22 S4: the GUI scan asks for up to 50 principals.
+    direct = analysis_api.run_analysis([DEMO_SUB_1], top_n=50, save_report=False)
     expected_ids = [p["principal_id"] for p in direct["principals"]]
     api = ctx.api(demo=True)
     _demo_scan(api, [DEMO_SUB_1])
@@ -1540,6 +1541,10 @@ G3_SUMMARY = {
     "unique_roles_assigned": int,
     "principals_found": int,
     "ai_enrichment": bool,
+    # CR-20 N5: the notice about conditions that ARRI could not read.
+    "condition_note": _STR_OR_NONE,
+    # CR-24 W4: the notice about role definitions that ARRI could not read.
+    "role_definition_note": _STR_OR_NONE,
 }
 # v0.3.0 (CR-17 R2 to R4, G4): the subscription items (R2) replace the risk
 # ranking, and the access facts replace the score and the severity.
@@ -1572,6 +1577,7 @@ G3_ASSIGNMENT = {
     "role_name": str,
     "classification": str,
     "access_tier": str,
+    "condition": (dict, type(None)),  # CR-20 N12
     "assignment_id": str,
     "direct_user": bool,
     "triggering_action": _STR_OR_NONE,
@@ -1616,7 +1622,7 @@ def test_g3_status_shape_signed_in(ctx) -> None:
 
 def test_g3_list_subscriptions_shape_demo(ctx) -> None:
     result = ctx.api(demo=True).list_subscriptions()
-    _assert_shape(result, {"ok": bool, "subscriptions": list}, "list_subscriptions()")
+    _assert_shape(result, {"ok": bool, "subscriptions": list, "skipped": int}, "list_subscriptions()")  # CR-22 F3
     assert result["ok"] is True
     assert result["subscriptions"], "no demo subscriptions"
     for item in result["subscriptions"]:
@@ -1661,7 +1667,7 @@ def test_g3_results_shape_demo(ctx) -> None:
         result,
         {
             "ok": bool, "summary": dict, "subscriptions": list, "ranking_basis": str, "principals": list,
-            "orphaned_assignments": list, "unresolved_principal_count": int,
+            "orphaned_assignments": list, "unresolved_principal_count": int, "report_saved": bool,
         },
         "results()",
     )

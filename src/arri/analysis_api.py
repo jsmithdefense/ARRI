@@ -32,6 +32,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
+from azure.core.exceptions import AzureError
 from azure.mgmt.authorization import AuthorizationManagementClient
 
 from . import demo as _demo
@@ -40,18 +41,29 @@ from . import signin
 from .config_loader import load_risk_config, print_weights_notice
 from .main import (
     ScanResult,
+    SubscriptionListError,
+    SubscriptionReadError,
     get_group_member_count,
+    is_sign_in_failure,
     resolve_principal,
     run_scan,
 )
-from .rbac_collector import enumerate_subscriptions
+from .rbac_collector import (
+    SubscriptionList,
+    enumerate_subscriptions,
+    read_role_definitions,
+    skipped_count,
+    skipped_line,
+)
 from .report_writer import report_assignment, write_report
+from .role_conditions import RoleConditions
 from .risk_model import (
     CAPABILITY_BUCKETS,
+    CONDITIONS_NOT_READ_TEXT,
     DEFAULT_BUCKET,
     ClassifiedAssignment,
     PrincipalAccess,
-    access_tier,
+    checked_tier,
     orphan_note,
 )
 from .role_taxonomy_generator import permission_lists, resolve_role_classification
@@ -59,6 +71,8 @@ from .role_taxonomy_generator import permission_lists, resolve_role_classificati
 
 # The error when no subscription is visible. The CLI and the MCP server show
 # this text. The GUI compares with it and shows its own text (CR-14 K6a).
+# When all visible subscriptions are in another state than Enabled, the line
+# of skipped_line comes after it (CR-22 F3).
 NO_SUBSCRIPTIONS_TEXT = (
     "No enabled Azure subscriptions are visible to this sign-in. "
     "Confirm that the account has Reader at subscription scope. To use a "
@@ -175,17 +189,23 @@ def _resolve_target_subscriptions(
     ids, the function analyzes each enabled subscription that you can see.
     """
     list_subscriptions = _demo.enumerate_subscriptions if demo_mode() else enumerate_subscriptions
-    with _silenced():
-        available = list_subscriptions(credential)
+    try:
+        with _silenced():
+            available = list_subscriptions(credential)
+    except AzureError as exc:
+        if is_sign_in_failure(exc):
+            raise
+        raise SubscriptionListError(exc) from exc
 
+    skipped = skipped_count(available)
     if not available:
-        raise RuntimeError(NO_SUBSCRIPTIONS_TEXT)
+        raise RuntimeError(f"{NO_SUBSCRIPTIONS_TEXT} {skipped_line(skipped)}".strip())
 
     if not subscription_ids:
         return available
 
     wanted = {s.strip().lower() for s in subscription_ids if s and s.strip()}
-    selected = [sub for sub in available if sub["id"].lower() in wanted]
+    selected = SubscriptionList((sub for sub in available if sub["id"].lower() in wanted), skipped)
 
     if not selected:
         visible = ", ".join(sub["id"] for sub in available)
@@ -206,6 +226,7 @@ def _assignment_to_dict(sa: ClassifiedAssignment, tenant_id: Optional[str] = Non
         "role_name": record.role_name,
         "classification": sa.bucket,
         "access_tier": sa.access_tier,
+        "condition": sa.condition,
         "triggering_action": sa.triggering_action or None,
         "basis": sa.basis,
         "source": sa.source,
@@ -254,6 +275,7 @@ def run_analysis(
     resolve_names: bool = True,
     progress: Optional[Callable[[float, float, str], None]] = None,
     save_report: bool = False,
+    shown: Optional[int] = None,
 ) -> dict[str, Any]:
     """
     Run the full read-only RBAC analysis and return structured results.
@@ -272,6 +294,9 @@ def run_analysis(
             writer is the same as in the CLI. The result then also has
             report_id and report_path (an absolute path). If the write fails
             with OSError, both are None, and report_error tells why.
+        shown: How many of the top_n principals the PDF of the report shows
+            first. None means all of them. It changes only the report file
+            (CR-22 S4).
 
     Returns:
         A JSON-serializable dict with the tenant summary, the subscriptions,
@@ -298,23 +323,32 @@ def run_analysis(
         tenant_id=tenant_id if isinstance(tenant_id, str) else None,
         progress=progress,
         wrap=_silenced,
+        subscriptions_skipped=skipped_count(selected_subs),
     )
     top_principals = scan.principals[:top_n]
 
     result = {
         "summary": {
             "subscriptions_analyzed": len(selected_subs),
+            # The visible subscriptions that are not Enabled (CR-22 F3).
+            "subscriptions_skipped": scan.subscriptions_skipped,
             "total_assignments": len(scan.records),
             "unique_roles_assigned": len(scan.taxonomies),
             "principals_found": len(scan.principals),
             "ai_enrichment": False,
+            # The notice of CR-20 N5, or None.
+            "condition_note": scan.condition_note,
+            # The notice of CR-24 W3, or None.
+            "role_definition_note": scan.role_definition_note,
         },
         "subscriptions": [dict(s) for s in scan.subscriptions],
         "role_classifications": [
             {
                 "role_name": role,
                 "classification": bucket,
-                "access_tier": access_tier(bucket),
+                # From the role definition alone (CR-20 N13).
+                "access_tier": scan.role_tier(role)[0],
+                "condition": scan.role_tier(role)[1],
                 "triggering_action": scan.actions.get(role) or None,
                 "basis": scan.classifications.get(role, {}).get("basis"),
                 "source": scan.classifications.get(role, {}).get("source"),
@@ -338,7 +372,7 @@ def run_analysis(
 
     if save_report:
         try:
-            report_path = Path(write_report(scan, top_principals))
+            report_path = Path(write_report(scan, top_principals, shown))
         except OSError as exc:
             # The analysis is still correct. Thus give it, and tell why no
             # report file exists.
@@ -408,17 +442,30 @@ def explain_role(
     )
     target_sub = selected[0]
 
-    authz = _client_factory()(credential, target_sub["id"])
-    scope = f"/subscriptions/{target_sub['id']}"
+    factory = _client_factory()
+    authz = factory(credential, target_sub["id"])
+    wanted = role_name.lower()
+    try:
+        definitions, conditions_read = read_role_definitions(
+            factory,
+            credential,
+            target_sub["id"],
+            authz,
+            lambda found: {wanted} - {(getattr(d, "role_name", None) or "").strip().lower() for d in found},
+        )
+    except AzureError as exc:
+        if is_sign_in_failure(exc):
+            raise
+        raise SubscriptionReadError(target_sub, exc, in_scan=False) from exc
 
     match = None
     available: list[str] = []
-    for rd in authz.role_definitions.list(scope):
+    for rd in definitions:
         current = (getattr(rd, "role_name", None) or "").strip()
         if not current:
             continue
         available.append(current)
-        if current.lower() == role_name.lower():
+        if current.lower() == wanted:
             match = rd
             break
 
@@ -439,10 +486,15 @@ def explain_role(
     # bucket comes from the permissions.
     resolved = resolve_role_classification(match, match.role_name, cfg.role_taxonomy)
     classification = resolved["bucket"]
+    check = RoleConditions(definitions).check(match.id)
 
     return {
         "role_name": match.role_name,
         "classification": classification,
+        # From the role definition alone (CR-20 N13).
+        "access_tier": checked_tier(classification, check, resolved["basis"]),
+        "condition": check.info,
+        "condition_note": None if conditions_read else CONDITIONS_NOT_READ_TEXT,
         "classification_source": resolved["classification_source"],
         "basis": resolved["basis"],
         "source": resolved["source"],

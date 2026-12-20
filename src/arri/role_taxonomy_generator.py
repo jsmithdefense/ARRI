@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping
@@ -70,14 +70,18 @@ class PermissionBlock:
     """
     One entry of the "permissions" list of a role definition.
 
-    All values are in lower case, because Azure compares operations without
-    case.
+    The operations are in lower case, because Azure compares operations
+    without case.
     """
 
     actions: tuple[str, ...] = ()
     not_actions: tuple[str, ...] = ()
     data_actions: tuple[str, ...] = ()
     not_data_actions: tuple[str, ...] = ()
+    # The condition of this block, as Azure gives it (CR-20 N4). No output
+    # and no log line shows the text.
+    condition: str | None = field(default=None, repr=False)
+    condition_version: str | None = field(default=None, repr=False)
 
 
 def _normalize_actions(values: Iterable[str] | None) -> List[str]:
@@ -99,6 +103,17 @@ def _pattern_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(".*".join(parts))
 
 
+# Microsoft writes the action "assign a user-assigned identity" in two ways.
+# The key is the spelling of the built-in role Managed Identity Operator, and
+# the value is the operation on Learn. A notAction that removes the operation
+# also removes the other spelling (CR-22 C6).
+_SAME_OPERATION = {
+    "microsoft.managedidentity/userassignedidentities/*/assign/action": (
+        "microsoft.managedidentity/userassignedidentities/assign/action"
+    ),
+}
+
+
 def _matches(pattern: str, operation: str) -> bool:
     """Return True if the action pattern includes the operation."""
     return _pattern_regex(pattern).fullmatch(operation) is not None
@@ -112,7 +127,8 @@ def _block_grants(block: PermissionBlock, operation: str) -> str | None:
     of its notActions match it. notActions remove operations from the actions
     of the same block. Return None if the block cannot do the operation.
     """
-    if any(_matches(n, operation) for n in block.not_actions):
+    spellings = (operation, _SAME_OPERATION.get(operation, operation))
+    if any(_matches(n, spelling) for n in block.not_actions for spelling in spellings):
         return None
 
     for action in block.actions:
@@ -180,6 +196,8 @@ def permission_blocks(permissions: Iterable[Any] | None) -> List[PermissionBlock
                 not_data_actions=tuple(
                     _normalize_actions(_value(perm, "notDataActions", "not_data_actions"))
                 ),
+                condition=_value(perm, "condition", "condition"),
+                condition_version=_value(perm, "conditionVersion", "condition_version"),
             )
         )
 
@@ -206,12 +224,15 @@ READ_STYLE_ACTION_PREFIXES = (
 # These operations return or reset a credential: a key, a secret, a SAS, a
 # token, a connection string or an admin credential. A credential or a
 # secret is a key to other resources. A role that can get one is
-# credential_access (contract rule 15).
+# credential_access (contract rule 15). The list also has the operations that
+# attach a managed identity or add a federated credential to it, because the
+# holder can then act as that identity (CR-22 C4).
 #
 # The key is the full operation in lower case. The value is the Learn page
 # that lists the operation. The comment above each entry is its Learn row.
-# Each row was read on its Learn page on 2026-12-13. Add an operation only
-# when its exact name is on a Learn page.
+# Each row was read on its Learn page on 2026-12-13, or on 2026-12-18 for the
+# entries with the mark CR-22. Add an operation only when its exact name is
+# on a Learn page.
 #
 # Some credential-style operations are not here. For each one, the tool did
 # not find a Learn row with the exact name and a credential description.
@@ -223,6 +244,12 @@ READ_STYLE_ACTION_PREFIXES = (
 # Key Vault secrets/readMetadata/action is not here. Its Learn row: "List or
 # view the properties of a secret, but not its value."
 _PERMISSIONS = "https://learn.microsoft.com/azure/role-based-access-control/permissions/"
+
+# Control 03.17.4 of this page: for a user-assigned managed identity, look for
+# anyone who can attach it to compute or add a federated credential to it.
+_MANAGED_IDENTITY_SOURCE = (
+    "https://learn.microsoft.com/security/saf/scenarios/minimize-damage/ai-enabled-attacks-secure-app-identities"
+)
 
 CREDENTIAL_OPERATIONS: Dict[str, str] = {
     # --- Storage ---
@@ -360,6 +387,10 @@ CREDENTIAL_OPERATIONS: Dict[str, str] = {
     "microsoft.web/staticsites/listsecrets/action": _PERMISSIONS + "web-and-mobile#microsoftweb",
     # "View the value of SignalR access keys in the management portal or through API"
     "microsoft.signalrservice/signalr/listkeys/action": _PERMISSIONS + "web-and-mobile#microsoftsignalrservice",
+    # CR-22: "List Web App's security sensitive settings, such as publishing credentials, app settings and connection strings"
+    "microsoft.web/sites/config/list/action": _PERMISSIONS + "web-and-mobile#microsoftweb",
+    # CR-22: "List Web App Slot's security sensitive settings, such as publishing credentials, app settings and connection strings"
+    "microsoft.web/sites/slots/config/list/action": _PERMISSIONS + "web-and-mobile#microsoftweb",
     # --- Migration ---
     # "Lists the unencrypted credentials related to the order."
     "microsoft.databox/jobs/listcredentials/action": _PERMISSIONS + "migration#microsoftdatabox",
@@ -395,6 +426,14 @@ CREDENTIAL_OPERATIONS: Dict[str, str] = {
     "microsoft.communication/communicationservices/listkeys/action": _PERMISSIONS + "integration#microsoftcommunication",
     # "Regenerates the primary or secondary key for a communication service"
     "microsoft.communication/communicationservices/regeneratekey/action": _PERMISSIONS + "integration#microsoftcommunication",
+    # CR-22: "Gets the secret of the named value specified by its identifier."
+    "microsoft.apimanagement/service/namedvalues/listvalue/action": _PERMISSIONS + "integration#microsoftapimanagement",
+    # CR-22: "Get the Connection String to the Namespace"
+    "microsoft.eventhub/namespaces/authorizationrules/listkeys/action": _PERMISSIONS + "integration#microsofteventhub",
+    # CR-22: "Get the Connection String to the Namespace"
+    "microsoft.servicebus/namespaces/authorizationrules/listkeys/action": _PERMISSIONS + "integration#microsoftservicebus",
+    # CR-22: "Get the Connection String to the Namespace"
+    "microsoft.relay/namespaces/authorizationrules/listkeys/action": _PERMISSIONS + "integration#microsoftrelay",
     # --- Monitor ---
     # "Retrieves the shared keys for the workspace."
     "microsoft.operationalinsights/workspaces/sharedkeys/action": _PERMISSIONS + "monitor#microsoftoperationalinsights",
@@ -403,6 +442,17 @@ CREDENTIAL_OPERATIONS: Dict[str, str] = {
     # --- Security (a dataAction; contract rules 14 and 15) ---
     # "Gets the value of a secret."
     "microsoft.keyvault/vaults/secrets/getsecret/action": _PERMISSIONS + "security#microsoftkeyvault",
+    # --- Managed identity (CR-22 C1) ---
+    # These operations return no credential. The holder can act as the
+    # identity: see _MANAGED_IDENTITY_SOURCE. The rows below are from the page
+    # permissions/identity#microsoftmanagedidentity.
+    # "Add or update a Federated Identity Credential"
+    "microsoft.managedidentity/userassignedidentities/federatedidentitycredentials/write": _MANAGED_IDENTITY_SOURCE,
+    # "RBAC action for assigning an existing user assigned identity to a resource"
+    "microsoft.managedidentity/userassignedidentities/assign/action": _MANAGED_IDENTITY_SOURCE,
+    # The spelling of the same action in the built-in role Managed Identity
+    # Operator.
+    "microsoft.managedidentity/userassignedidentities/*/assign/action": _MANAGED_IDENTITY_SOURCE,
 }
 
 # These operations of CREDENTIAL_OPERATIONS are data actions. Learn lists
@@ -417,7 +467,48 @@ CREDENTIAL_DATA_OPERATIONS = frozenset({
 # "/action" with one of these names is never read-style, also for a provider
 # that is not in CREDENTIAL_OPERATIONS. This is tool judgment. It does not
 # make a role credential_access.
-_CREDENTIAL_STYLE_NAMES = frozenset(op.split("/")[-2] for op in CREDENTIAL_OPERATIONS)
+# "list" and "assign" are not here: the names are generic, and tell nothing
+# about a credential of another provider (CR-22 C2).
+_CREDENTIAL_STYLE_NAMES = frozenset(
+    op.split("/")[-2] for op in CREDENTIAL_OPERATIONS if op.endswith("/action")
+) - {"list", "assign"}
+
+
+# A "/read" operation can also return a key, a secret or a token. A read
+# action with one of these words after the provider name does not prove that
+# the role only reads settings (CR-22 R5, R7). The list is tool judgment. A
+# word can match a harmless operation, for example an SSH public key. Then
+# the role only ranks higher.
+_SECRET_READ_WORDS = (
+    "key",
+    "secret",
+    "token",
+    "credential",
+    "password",
+    "connectionstring",
+    "publishxml",
+    "_master",
+)
+
+# The wildcard reads that do not move a role out of the read only tier (CR-22
+# R6): the action of the built-in role Reader, and the read of access control.
+_PLAIN_WILDCARD_READS = frozenset({"*/read", "microsoft.authorization/*/read"})
+
+
+def _can_read_secret(action: str) -> bool:
+    """
+    Return True if a "/read" action can return a key, a secret or a token.
+
+    A wildcard can include such an operation. Thus each wildcard gives True,
+    except those in _PLAIN_WILDCARD_READS. The README tells this limit.
+    """
+    if "*" in action:
+        return action not in _PLAIN_WILDCARD_READS
+    # The provider name does not count: "microsoft.keyvault" has "key".
+    operation = action.partition("/")[2]
+    if any(word in operation for word in _SECRET_READ_WORDS):
+        return True
+    return any(part.endswith("sas") or "sasurl" in part for part in operation.split("/"))
 
 
 def _action_name(action: str) -> str | None:
@@ -622,8 +713,12 @@ def explain_permissions(blocks: List[PermissionBlock]) -> Dict[str, Any]:
 
     # 7) Read only. No write remains. If every action ends in "/read", the
     #    verb decides. If not, the read-style list or the housekeeping list
-    #    decides.
+    #    decides. A read that can return a secret is tool judgment, so that
+    #    the role does not get the read only tier (CR-22 R5).
     if all(a.endswith("/read") for a in actions):
+        for a in actions:
+            if _can_read_secret(a):
+                return _judgment("read_only", a)
         return _rule("read_only", actions[0])
     return _judgment("read_only", actions[0])
 
@@ -721,7 +816,8 @@ def resolve_role_classification(
     Classify one assigned role. The CLI and the MCP server both use this.
 
     - A definition is given: infer the bucket from its permissions. The
-      analyst taxonomy does not change the result.
+      analyst taxonomy does not change the result. A condition does not
+      change it too (CR-20 N10): it changes only the tier.
     - No definition, but the role is in analyst_taxonomy: use that bucket.
       The file is an analyst decision, so the basis is tool_judgment.
     - Neither: custom_or_unknown, basis tool_judgment.

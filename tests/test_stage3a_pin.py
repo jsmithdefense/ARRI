@@ -28,8 +28,8 @@ How the judge reads the contract:
   demo-owner.
 - "the system prompt sent": equal to arri.engine.INSIGHT_PROMPT (CR-18 K1
   removed SYSTEM_PROMPT), and the sha256 of that text equals its value at
-  23927715. Thus the refactor cannot
-  change the prompt without a failed pin.
+  23927715, without the two rule lines of CR-20 N17 and CR-21 Q1. Thus a
+  change of the prompt gives a failed pin.
 - "the endpoint and cost lines": the pin records the full AI block of the
   output, from "AI ENRICHMENT SELECTION" to the PDF question. Only the report
   path in the last line is normalized: it must equal the path in the
@@ -41,10 +41,10 @@ How the judge reads the contract:
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import json
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -52,6 +52,15 @@ _SUPPORT = Path(__file__).resolve().parent / "fixtures" / "stage3a" / "judge_sup
 _spec = importlib.util.spec_from_file_location("_arri_judge_support_3a", _SUPPORT)
 js = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(js)
+
+_CR20_NAME = "_arri_judge_cr20_support"
+if _CR20_NAME in sys.modules:
+    cr20 = sys.modules[_CR20_NAME]
+else:
+    _spec20 = importlib.util.spec_from_file_location(_CR20_NAME, _SUPPORT.parents[1] / "cr20" / "judge_support.py")
+    cr20 = importlib.util.module_from_spec(_spec20)
+    sys.modules[_CR20_NAME] = cr20
+    _spec20.loader.exec_module(cr20)
 
 from arri.engine import INSIGHT_PROMPT, OUTPUT_TOKENS_PER_INSIGHT  # noqa: E402
 
@@ -125,7 +134,8 @@ def test_pin_system_prompt_is_todays_text() -> None:
     run, fake = _full_run()
     for r in fake.requests:
         assert r["body"]["messages"][0]["content"] == INSIGHT_PROMPT
-    digest = hashlib.sha256(INSIGHT_PROMPT.encode("utf-8")).hexdigest()
+    # T1: CR-20 N17 and CR-21 Q1 add two rules. Each other character stays.
+    digest = cr20.old_prompt_sha256(INSIGHT_PROMPT)
     assert digest == js.INSIGHT_PROMPT_SHA256, "arri.engine.INSIGHT_PROMPT changed"
 
 
@@ -205,7 +215,7 @@ def test_pin_full_ai_block_lines() -> None:
         # v0.3.0 (CR-17 C1): the rank and the access summary replace the
         # severity and the score. The form of the line is a judge choice.
         f"{i}. {p['name']} | Rank = {p['rank']} | {p['access_summary']}"
-        for i, p in enumerate(report["principals"], 1)
+        for i, p in enumerate(js.shown(report), 1)  # CR-22 S3
     ] + [
         "",
         "Select principals to enrich:",
@@ -239,7 +249,7 @@ def test_pin_full_ai_block_lines() -> None:
         f"Updated report with capability summaries: {_saved_path(run.stdout)}",
         "",
     ]
-    assert len(report["principals"]) == 10
+    assert len(js.shown(report)) == 10
     actual = js.ai_block(run.stdout).split("\n")
     expected = selection
     assert actual == expected, (
@@ -334,7 +344,7 @@ def test_pin_local_n_sends_nothing() -> None:
     assert fake.requests == [], f"input n sent {len(fake.requests)} request(s)"
     loop = [e for e in run.events if e["kind"] == "loopback"]
     assert not loop, f"input n opened a connection: {loop[:3]}"
-    ids = [p["id"] for p in run.report()["principals"]]
+    ids = [p["id"] for p in js.shown(run.report())]  # CR-22 S3
     _consent_screen_lines(
         run,
         f"  {js.FAKE_MODEL_NAME} via {fake.base_url} (local address)",

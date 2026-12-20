@@ -11,7 +11,8 @@ engine.complete_json_with_usage).
 How the judge reads the contract (judge choices, for the builder):
 - K1: each AI call (CLI, MCP azure_rbac_enrich, GUI Explain) sends
   engine.INSIGHT_PROMPT as the system prompt, and the MCP prompt holds it.
-  The INSIGHT_PROMPT text is the text at 23927715 (sha256 below). A mode
+  The INSIGHT_PROMPT text is the text at 23927715 (sha256 below), plus the
+  two rule lines of CR-20 N17 and CR-21 Q1. A mode
   "full" gives ValueError, or TypeError when the mode parameter is gone,
   before any model call. The plan of each path gives
   OUTPUT_TOKENS_PER_INSIGHT output tokens for each principal.
@@ -47,7 +48,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import hashlib
 import importlib
 import importlib.util
 import json
@@ -84,6 +84,7 @@ def _load(name: str, path: Path):
 
 gui = _load("_arri_judge_cr17_gui_base", _TESTS / "test_v020_gui.py")
 cr16 = _load("_arri_judge_cr17_cr16_pages", _TESTS / "test_v020_cr16.py")
+cr20 = _load("_arri_judge_cr20_support", _TESTS / "fixtures" / "cr20" / "judge_support.py")
 js3a = _load("_arri_judge_cr18_stage3a", _TESTS / "fixtures" / "stage3a" / "judge_support.py")
 ctx = gui.ctx  # The isolation fixture of the GUI tests (no Keychain, no sign-in).
 
@@ -101,10 +102,11 @@ K6_FIRST_LINE = (
     "Describe what each Azure principal below can do. Use these instructions. Do the task one time "
     "for each principal, and give one JSON object for each principal. Do not change Azure."
 )
-K6_DESCRIPTION = (
+# CR-22 S8 changed the last sentence of the description. The start stays.
+K6_DESCRIPTION_START = (
     "Give the ARRI insight instructions and the data of a saved report to your own model, so that it "
     "describes what each principal can do. It makes no model call and writes no file. Omit "
-    "principal_id to include every principal in the report."
+    "principal_id to include "
 )
 K8_SENTENCE = (
     '"Identity not found" also shows for a new principal while Microsoft Entra ID replicates it. '
@@ -261,7 +263,8 @@ def test_k1_system_prompt_is_removed() -> None:
 
 
 def test_k1_insight_prompt_text_stays() -> None:
-    digest = hashlib.sha256(_engine().INSIGHT_PROMPT.encode("utf-8")).hexdigest()
+    # T1: CR-20 N17 and CR-21 Q1 add two rules. Each other character stays.
+    digest = cr20.old_prompt_sha256(_engine().INSIGHT_PROMPT)
     assert digest == INSIGHT_PROMPT_SHA256, "K1: the INSIGHT_PROMPT text changed"
 
 
@@ -504,7 +507,13 @@ def test_k6_prompt_list(report_run) -> None:
     assert "remediation_plan" not in prompts, "K6: the prompt remediation_plan is still there"
     assert "access_insight" in prompts, f"K6: no prompt access_insight: {sorted(prompts)}"
     p = prompts["access_insight"]
-    assert " ".join((p.description or "").split()) == K6_DESCRIPTION, f"K6: the description is {p.description!r}"
+    text = " ".join((p.description or "").split())
+    assert text.startswith(K6_DESCRIPTION_START), f"K6: the description is {text!r}"
+    # CR-22 S8: the default is the principals that the report shows first.
+    end = text[len(K6_DESCRIPTION_START):]
+    for fact in (r"shows? first", r"principals_shown", r"azure_rbac_analyze\b.*\ball\b"):
+        assert re.search(fact, end, re.I), f"K6/S8: the description does not say {fact!r}: {end!r}"
+    assert "every principal" not in end, f"K6/S8: the old text stays: {end!r}"
     args = {a.name: a for a in p.arguments or []}
     assert set(args) == {"report_id", "principal_id"}, sorted(args)
     assert args["report_id"].required is True
