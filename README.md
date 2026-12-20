@@ -2,7 +2,7 @@
 
 Status: early release (v0.3.0). Not stable. See [What is validated](#what-is-validated).
 
-ARRI reads the role assignments of your Azure subscriptions. It puts each assigned role in a class by its permissions, and it ranks the principals (users, groups, service principals and managed identities) by their access: first the principals that can change access, then the principals with full control, then the principals that can change access only within a condition, then the rest, then the principals that can only read. Inside each tier, a wider scope ranks higher. The result is one ranked list of who holds the most access across the subscriptions that you select. ARRI also lists the assignments of deleted principals ("Identity not found") and flags subscriptions with one owner or more than three owners. Where Microsoft documents a rule, the report gives the Microsoft Learn page.
+ARRI reads the role assignments of your Azure subscriptions. It puts each assigned role in a class by its permissions, and it ranks the principals (users, groups, service principals and managed identities) by the access that is assigned to them directly: first the principals that can change access, then the principals with full control, then the principals that can change access only within a condition, then the rest, then the principals that can only read. Inside each tier, a wider scope ranks higher. The result is one ranked list of who holds the most directly assigned access across the subscriptions that you select. ARRI also lists the assignments of deleted principals ("Identity not found") and flags subscriptions with one owner or more than three owners. Where Microsoft documents a rule, the report gives the Microsoft Learn page.
 
 The scan needs no AI model. An optional AI step describes what each principal that you select can do, and what an attacker who controls it could do. ARRI describes access. It does not recommend changes, and it does not change Azure.
 
@@ -276,7 +276,7 @@ An assignment gets the tier "change access, limited by a condition" only when al
 
 Each other condition gets the text "Has a condition, not evaluated." and does not change the rank. In the subscriptions table, the columns "Change access" and "Full control" do not count a principal that a condition limits.
 
-Microsoft also calls a role that a condition limits a [privileged role](https://learn.microsoft.com/azure/role-based-access-control/role-definitions#privileged-administrator-role-definition), because only the actions of the role decide that. ARRI puts the limited tier lower by its own choice.
+Microsoft also calls a role that a condition limits a [privileged role](https://learn.microsoft.com/azure/role-based-access-control/role-definitions#privileged-administrator-role-definition), because only the actions of the role decide that. ARRI puts the limited tier lower by its own choice. In the [lab](#lab-result-2026-12-19), the tab "Privileged administrator roles" of the Azure portal did not count an assignment of Key Vault Data Access Administrator.
 
 ### Known limits
 
@@ -287,11 +287,13 @@ Microsoft also calls a role that a condition limits a [privileged role](https://
 - The tenant root group ranks as any other management group. Thus Owner on two small management groups ranks above Owner on the tenant root group, because the spread is larger.
 - ARRI ranks by a condition only when the condition is a list of the roles that the holder can assign. Each other condition (for example a list of roles that the holder cannot assign) gets a label and does not change the rank. The limited tier is ARRI's choice, not a Microsoft tier.
 - For the limited tier, ARRI looks at each action of the role, except reads, that can match an operation in `Microsoft.Authorization/`, `Microsoft.Management/` (a subscription that moves to a management group [inherits its access](https://learn.microsoft.com/azure/governance/management-groups/manage#move-management-groups-and-subscriptions)) or `Microsoft.ManagedServices/` ([Azure Lighthouse](https://learn.microsoft.com/azure/lighthouse/concepts/architecture) gives access to another tenant). The role can have only the write and delete operations of `roleAssignments` and of `locks` (resource locks). In the list of the condition, only a role that is itself limited can have `roleAssignments/write`. This rule is strict: it ignores `notActions`, and it reads a wildcard only up to the first `*`. Thus a role can keep the tier change access when a condition does limit it.
-- Azure gives the conditions inside role definitions only from API version `2022-05-01-preview` ([change log](https://learn.microsoft.com/azure/templates/microsoft.authorization/change-log/roledefinitions)). If that read fails or its reply is not complete, ARRI uses the default API version, continues, and prints a notice: a role that a condition limits can then rank too high. The tests use fake clients for this read. It was not tested against live Azure.
+- Azure gives the conditions inside role definitions only from API version `2022-05-01-preview` ([change log](https://learn.microsoft.com/azure/templates/microsoft.authorization/change-log/roledefinitions)). If that read fails or its reply is not complete, ARRI uses the default API version, continues, and prints a notice: a role that a condition limits can then rank too high. The tests use fake clients for this read. The read was also tested in one small lab: see [What is validated](#what-is-validated).
 - The conditions in the packaged role data come from Microsoft Learn. Only the demo uses that data; a scan of a real tenant reads the conditions from Azure. Besides Owner, User Access Administrator and Role Based Access Control Administrator, 9 packaged roles that can change access are not in the Microsoft Learn list of built-in roles. Thus the packaged data holds no condition for them, but Azure can have one. For example, the packaged description of Azure Sphere Owner names an ABAC condition.
 - Management-group and root assignments show only as ARRI finds them through the subscriptions that you scan. ARRI calls no management-group API.
 - The check for deleted principals needs Graph read access. A guest account gets "Could not check".
+- ARRI looks up only users, groups, service principals and managed identities in Microsoft Graph. Each other type, for example a device or a foreign group, shows as "Could not check", and ARRI does not list it as an orphan.
 - The check costs one to three Graph lookups for each principal. Each lookup that gets a 429 answer is retried one time, so one principal needs at most 6 Graph requests. A group needs one more request for its member count (and one retry of it after a 429). A large tenant needs many requests.
+- If Azure gives no definition for an assigned role, ARRI shows the role as `UNKNOWN_ROLE` in the tier other. The assignment shows "Not classified: review the actions". The principal can then rank too low, and ARRI prints no notice for the scan. This did not occur in the [lab](#lab-result-2026-12-19).
 - `credential_access` counts only the operations in ARRI's own list. A credential operation that is not in the list gets a different class.
 - ARRI does not find privilege escalation paths, and it does not compare the tenant before and after a change. For attack paths, see [EntraOps](https://github.com/Cloud-Architekt/EntraOps), [PEASSo-CSPM](https://github.com/peass-ng/PEASSo-CSPM) and [BloodHound](https://github.com/SpecterOps/BloodHound).
 - ARRI checks each assignment alone. Two assignments of one principal can together give more access than each one, for example a limited role that assigns roles, plus Management Group Contributor at a management group.
@@ -338,14 +340,39 @@ ARRI does not do these things. They are ideas for whoever builds on ARRI, with n
 - [x] A live sign-in and two scans on macOS against a test tenant (2026-12-14).
 - [x] A local model run with Ollama on the demo tenant (2026-12-14). This shows that the local path works. It is not a model benchmark.
 - [x] `arri-mcp` as its own process: an MCP client listed the tools and called one on the demo tenant.
-- [ ] The ranking and the orphan list against a lab with known access
-- [ ] Conditions, and the read with the preview API version, against a lab
+- [x] The ranking and the orphan list against one small lab with known access (2026-12-19). See [Lab result](#lab-result-2026-12-19).
+- [x] Conditions, and the read with the preview API version, against one small lab (2026-12-19)
+- [ ] Management-group and root inheritance, and more than one subscription, on live Azure
+- [ ] A scan with only the Reader role (the lab used an Owner sign-in)
+- [ ] The GUI and the PDF, checked row by row on live data
 - [ ] Sign-in on Windows and on a Linux desktop
 - [ ] A hosted AI endpoint on this version
 - [ ] The API key store of the GUI on a real system (the tests use fakes; a live check is planned on macOS only)
 - [ ] The accuracy of the AI text (one summary from the local run had a wrong claim)
 - [ ] A comparison of models (ARRI recommends none)
 - [ ] Large tenants
+
+### Lab result (2026-12-19)
+
+The lab was one subscription in a test tenant, with 18 role assignments and 16 principals. The expected results were written down before the scan. Azure's own list in the portal was also recorded before the scan. All 18 assignments and all 16 principals matched.
+
+The final lab scan used commit `b47e45fa`. The same 18 assignments were scanned before and after the scope fix of that commit, with the same result.
+
+| Rank | Access in the lab | What it shows |
+|---|---|---|
+| 1 (three principals) | Owner of the subscription, as a user, a group and a deleted user | The same access gives the same rank, also for a group and for a deleted user |
+| 4 | Owner of two resource groups | More scopes rank higher |
+| 5 (four principals) | Two custom roles that can write role assignments; a Role Based Access Control Administrator with an "all except" condition; a Role Based Access Control Administrator with a list that has a custom role that can itself write role assignments | These conditions do not lower the rank |
+| 9 | Contributor of the subscription | The tier comes before the scope |
+| 10 (two principals) | Contributor of a resource group, as a deleted group and a deleted managed identity | In the same tier, a resource group ranks below the subscription |
+| 12 (two principals) | A Role Based Access Control Administrator limited to two backup roles; Key Vault Data Access Administrator | Change access that is limited by a condition ranks below full control |
+| 14 | Reader of the subscription and Key Vault Secrets User of a resource group | The best tier decides, not the widest scope |
+| 15 | Reader of a resource group | The tier read only comes last, and membership in a group with Owner does not raise the rank (a [known limit](#known-limits)) |
+| 16 | Reader of one resource (a managed identity) | In the same tier, one resource ranks below a resource group |
+
+The 3 deleted principals (a user, a group and a managed identity) were in the orphan list. No other principal was in that list.
+
+An AI agent that had read the code of ARRI wrote the expected results. Thus this is not an independent validation. One small lab does not show that ARRI is correct in each tenant.
 
 ## License
 
