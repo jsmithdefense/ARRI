@@ -349,14 +349,33 @@ def test_t3_the_paragraph_keeps_its_other_facts() -> None:
     assert "ARRI puts the limited tier lower by its own choice." in text, f"T3: {text}"
 
 
+_OTHER_TYPE = r"\b(devices?|foreign groups?)\b"
+
+
 def test_t4_the_types_that_arri_looks_up() -> None:
-    item = _one(_limits(), "T4", r"\bagent identit", r"\bdevices?\b")
+    item = _one(_limits(), "T4", _OTHER_TYPE)
     sentences = _sentences(item)
     _says(sentences, "T4", r"\bonly\b", r"\busers\b", r"\bgroups\b", r"\bservice principals\b", r"\bmanaged identities\b", r"\bGraph\b")
-    assert re.search(r"\bforeign groups?\b", item, re.I), f"T4: no foreign group: {item}"
-    assert re.search(r"could not check", item, re.I), f"T4: {item}"
+    assert any(_has(x, (_OTHER_TYPE, r"could not check")) for x in sentences), f"T4: {item}"
     # The "not" of "Could not check" is not the negation of this fact.
     _says([re.sub(r"(?i)could not check", "", x) for x in sentences], "T4", r"\borphan", no=True)
+
+
+def test_t4_an_agent_identity_is_not_a_type_that_arri_skips() -> None:
+    """
+    An agent identity is a service principal, so ARRI looks it up. The README
+    does not need to name it. A sentence that names it must tell that fact.
+    """
+    parts = re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", c22.readme())
+    skipped = re.compile(rf"could not check|\bother types?\b|\bskip|{_OTHER_TYPE}", re.I)
+    bad = [
+        x
+        for part in parts
+        for x in _sentences(part)
+        if re.search(r"\bagent[ -]identit", x, re.I)
+        and (not re.search(r"\bservice principals?\b", x, re.I) or skipped.search(x) or NEGATION.search(x))
+    ]
+    assert not bad, f"T4: the README names an agent identity as a type that ARRI skips: {bad}"
 
 
 def test_t5_a_role_with_no_definition() -> None:
