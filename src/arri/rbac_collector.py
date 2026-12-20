@@ -120,6 +120,16 @@ _ACTION_LISTS = (
 )
 
 
+def _block_has_data(block: Any) -> bool:
+    """Tell if a permission block has at least one list. An empty list is data (CR-20 N38)."""
+    return any(_value(block, *keys) is not None for keys in _ACTION_LISTS)
+
+
+def has_permission_data(definition: Any) -> bool:
+    """Tell if at least one permission block of a role definition has data (CR-24 W1, R5)."""
+    return any(_block_has_data(block) for block in getattr(definition, "permissions", None) or [])
+
+
 def _is_complete(definition: Any) -> bool:
     """
     Tell if a role definition has the data that ARRI needs (CR-20 N30).
@@ -129,7 +139,7 @@ def _is_complete(definition: Any) -> bool:
     """
     if not all(getattr(definition, name, None) for name in ("id", "role_name", "permissions")):
         return False
-    return all(any(_value(block, *keys) is not None for keys in _ACTION_LISTS) for block in definition.permissions)
+    return all(_block_has_data(block) for block in definition.permissions)
 
 
 def read_role_definitions(

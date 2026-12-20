@@ -25,6 +25,7 @@ from .rbac_collector import (
     collect_role_assignments,
     definition_guid,
     enumerate_subscriptions,
+    has_permission_data,
     read_role_definitions,
     select_subscriptions_interactive,
     skipped_count,
@@ -464,8 +465,15 @@ def analyze_subscription(
         basis = runtime_classifications[role]["basis"]
         access = (checked_tier(runtime_taxonomy[role], check, basis), check.info)
         role_access[role] = higher_access(role_access.get(role, access), access)
+    # build_runtime_taxonomy also finds a definition by its role name (CR-24 W1).
+    usable = {d.role_name: has_permission_data(d) for d in definitions if d.role_name}
     records = [
-        replace(r, check=conditions.check(r.role_definition_id, r.condition, r.condition_version)) for r in records
+        replace(
+            r,
+            definition_usable=usable.get(r.role_name, False),
+            check=conditions.check(r.role_definition_id, r.condition, r.condition_version),
+        )
+        for r in records
     ]
 
     print(f"  Found {len(records)} role assignments across {len(runtime_taxonomy)} roles")
@@ -678,6 +686,8 @@ def run_scan(
     actions: dict = {}
     classifications: dict = {}
     role_access: dict = {}
+    # The roles with a usable definition in the subscription of an assignment.
+    usable_roles: set[str] = set()
     condition_note: Optional[str] = None
     for sub in selected_subs:
         report(f"Analyzing {sub['name']}")
@@ -691,11 +701,19 @@ def run_scan(
                 raise
             raise SubscriptionReadError(sub, exc) from exc
         collected.extend(records)
-        taxonomies.update(taxonomy)
-        actions.update(acts)
-        classifications.update(classes)
+        usable = {r.role_name for r in records if r.definition_usable}
         for role, pair in access.items():
+            # The data of a definition that is not usable must not replace
+            # the data of a usable one, in each order (CR-24 R2, R9).
+            if role in usable_roles and role not in usable:
+                continue
+            if role in usable and role not in usable_roles:
+                role_access.pop(role, None)
+            taxonomies[role] = taxonomy[role]
+            actions[role] = acts[role]
+            classifications[role] = classes[role]
             role_access[role] = higher_access(role_access.get(role, pair), pair)
+        usable_roles |= usable
         if not conditions_read:
             condition_note = CONDITIONS_NOT_READ_TEXT
 

@@ -56,6 +56,10 @@ class RoleAssignmentRecord:
     condition: Optional[str] = field(default=None, repr=False)
     condition_version: Optional[str] = field(default=None, repr=False)
 
+    # False when the subscription of this record gave no usable definition of
+    # the role: no definition, no role name, or no permission data (CR-24).
+    definition_usable: bool = True
+
     # The result of the check of the conditions, in the subscription of this
     # record. None means that nothing checked them.
     check: Optional[ConditionCheck] = None

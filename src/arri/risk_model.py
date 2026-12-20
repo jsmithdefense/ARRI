@@ -375,6 +375,11 @@ def _higher_check(first: Optional[ConditionCheck], second: Optional[ConditionChe
     return min(first, second, key=key)
 
 
+def _definition_quality(record: RoleAssignmentRecord) -> tuple[bool, bool]:
+    """Tell how good the role definition of a record is. A higher value is better."""
+    return record.definition_usable, record.role_name != UNKNOWN_ROLE
+
+
 def dedupe_records(records: Iterable[RoleAssignmentRecord]) -> list[RoleAssignmentRecord]:
     """
     Keep each role assignment once (CR-17 S4).
@@ -385,9 +390,11 @@ def dedupe_records(records: Iterable[RoleAssignmentRecord]) -> list[RoleAssignme
     found_in_subscriptions to the sorted IDs of all subscriptions that gave
     it (lead ruling J2). A record without an ID stays as it is.
 
-    A record with a known role wins over a record with an unknown role,
-    because only its subscription has the role definition (CR-20 N32). If
-    not, the check of the conditions with the higher tier wins (N22).
+    A record with a usable role definition wins over a record without one
+    (CR-24 R7). Then a record with a known role wins over a record with an
+    unknown role, because only its subscription has the role definition
+    (CR-20 N32). If the two are equal, the check of the conditions with the
+    higher tier wins (N22).
     """
     out: list[RoleAssignmentRecord] = []
     index: dict[str, int] = {}
@@ -398,10 +405,10 @@ def dedupe_records(records: Iterable[RoleAssignmentRecord]) -> list[RoleAssignme
         if key and key in index:
             at = index[key]
             found[at] |= subs
-            known, new_known = out[at].role_name != UNKNOWN_ROLE, record.role_name != UNKNOWN_ROLE
-            if known == new_known:
+            quality, new_quality = _definition_quality(out[at]), _definition_quality(record)
+            if quality == new_quality:
                 out[at] = replace(out[at], check=_higher_check(out[at].check, record.check))
-            elif new_known:
+            elif new_quality > quality:
                 out[at] = record
             continue
         if key:
