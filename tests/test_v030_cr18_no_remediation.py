@@ -39,9 +39,11 @@ How the judge reads the contract (judge choices, for the builder):
   subscription question with exit code 1 (an earlier ruling).
 - K16: the no-orphan case runs azure_rbac_analyze outside demo mode on the
   fakes (one resolved user).
-- K17: a README line with "Section N" and "AI", "explained" or "model" is a
-  reference to the PDF AI section. Its N is the N of "Section N: AI
-  Enrichment Summary" in pdf_report.py.
+- K10, K17: after CR-25, the details are in docs/REFERENCE.md. A test that a
+  text is not there reads README.md too.
+- K17: a line of docs/REFERENCE.md with "Section N" and "AI", "explained" or
+  "model" is a reference to the PDF AI section. Its N is the N of "Section N:
+  AI Enrichment Summary" in pdf_report.py.
 """
 
 from __future__ import annotations
@@ -720,12 +722,16 @@ def test_k9_setup_note_says_ai_summaries(monkeypatch, tmp_path, env) -> None:
 # ===========================================================================
 
 
-def _readme() -> str:
-    return (_ROOT / "README.md").read_text(encoding="utf-8")
+def _reference() -> str:
+    return js.REFERENCE.read_text(encoding="utf-8")
+
+
+def _both_docs() -> dict[str, str]:
+    return {"README.md": js.README.read_text(encoding="utf-8"), "docs/REFERENCE.md": _reference()}
 
 
 def _sections(text: str) -> list[tuple[str, int, str]]:
-    """Give (heading, level, body) for each heading of the README."""
+    """Give (heading, level, body) for each heading of a Markdown text."""
     out = []
     matches = list(re.finditer(r"^(#+) (.+)$", text, re.M))
     for i, m in enumerate(matches):
@@ -739,24 +745,29 @@ def _sections(text: str) -> list[tuple[str, int, str]]:
     return out
 
 
+def _breaking_sections(text: str) -> list[str]:
+    return [body for head, _, body in _sections(text) if "Breaking change in v0.3.0" in head]
+
+
 def _breaking() -> str:
-    hits = [body for head, _, body in _sections(_readme()) if "Breaking change in v0.3.0" in head]
-    assert len(hits) == 1, "judge: the README has no 'Breaking change in v0.3.0' section"
+    hits = _breaking_sections(_reference())
+    assert len(hits) == 1, "judge: docs/REFERENCE.md has no 'Breaking change in v0.3.0' section"
     return hits[0]
 
 
 def test_k10_no_remediation_section_and_no_recommended_actions() -> None:
-    heads = [head for head, _, _ in _sections(_readme())]
-    assert not [h for h in heads if _REMEDIATION.search(h)], f"K10: README headings: {heads}"
-    assert _RECOMMENDED not in _readme(), "K10: the README holds 'Recommended Actions'"
+    for name, text in _both_docs().items():
+        heads = [head for head, _, _ in _sections(text)]
+        assert not [h for h in heads if _REMEDIATION.search(h)], f"K10: {name} headings: {heads}"
+        assert _RECOMMENDED not in text, f"K10: {name} holds 'Recommended Actions'"
 
 
 @pytest.mark.parametrize("word", ["--allow-remove-assignments", "remediation_plan"])
 def test_k10_old_names_only_in_the_breaking_section(word) -> None:
-    text = _readme()
-    body = _breaking()
-    assert word in body, f"K10: the breaking section does not name {word}"
-    assert text.count(word) == body.count(word), f"K10: {word} shows outside the breaking section"
+    assert word in _breaking(), f"K10: the breaking section does not name {word}"
+    for name, text in _both_docs().items():
+        inside = sum(body.count(word) for body in _breaking_sections(text))
+        assert text.count(word) == inside, f"K10: {name}: {word} shows outside the breaking section"
 
 
 def test_k10_breaking_section_says_what_changed() -> None:
@@ -770,17 +781,17 @@ def test_k10_breaking_section_says_what_changed() -> None:
 
 
 def test_k10_readme_states_the_k8_sentence() -> None:
-    text = " ".join(_readme().split())
-    assert K8_SENTENCE in text, "K10: the README does not state the K8 sentence"
+    text = " ".join(_reference().split())
+    assert K8_SENTENCE in text, "K10: docs/REFERENCE.md does not state the K8 sentence"
 
 
 def test_k10_intro_and_validated_list_name_no_remediation() -> None:
-    text = _readme()
-    first = re.search(r"^## ", text, re.M)
-    intro = text[: first.start()] if first else text
-    assert not _REMEDIATION.search(intro), "K10: the README intro names a remediation"
-    hits = [body for head, _, body in _sections(text) if head.startswith("What is validated")]
-    assert hits, "judge: the README has no 'What is validated' section"
+    for name, text in _both_docs().items():
+        first = re.search(r"^## ", text, re.M)
+        intro = text[: first.start()] if first else text
+        assert not _REMEDIATION.search(intro), f"K10: the intro of {name} names a remediation"
+    hits = [body for head, _, body in _sections(_reference()) if head.startswith("What is validated")]
+    assert hits, "judge: docs/REFERENCE.md has no 'What is validated' section"
     assert not _REMEDIATION.search(hits[0]), "K10: 'What is validated' names a remediation"
 
 
@@ -886,15 +897,16 @@ def test_k16_mcp_output_without_orphans_has_the_no_orphans_text(monkeypatch, tmp
 
 
 def test_k17_readme_names_no_write_permission() -> None:
-    text = " ".join(_readme().split())
-    assert "roleAssignments/delete" not in text, "K17: the README names Microsoft.Authorization/roleAssignments/delete"
-    bad = re.findall(r"[^.]*\b(needs?|requires?)\b[^.]*\b(write|delete) (access|permission)[^.]*\.", text, re.I)
-    assert not bad, f"K17: the README says that ARRI needs a write permission: {bad[:3]}"
+    for name, doc in _both_docs().items():
+        text = " ".join(doc.split())
+        assert "roleAssignments/delete" not in text, f"K17: {name} names Microsoft.Authorization/roleAssignments/delete"
+        bad = re.findall(r"[^.]*\b(needs?|requires?)\b[^.]*\b(write|delete) (access|permission)[^.]*\.", text, re.I)
+        assert not bad, f"K17: {name} says that ARRI needs a write permission: {bad[:3]}"
 
 
 def test_k17_access_section_states_read_access_only() -> None:
-    hits = [body for head, _, body in _sections(_readme()) if head.startswith("What ARRI needs access to")]
-    assert len(hits) == 1, "judge: the README has no 'What ARRI needs access to' section"
+    hits = [body for head, _, body in _sections(_reference()) if head.startswith("What ARRI needs access to")]
+    assert len(hits) == 1, "judge: docs/REFERENCE.md has no 'What ARRI needs access to' section"
     body = " ".join(hits[0].split())
     assert re.search(r"\bread\b", body, re.I), "K17: the access section does not state read access"
     for pattern in (r"/delete\b", r"/write\b", r"\bwrite (access|permission)", r"\bremove action", r"\bdelete permission"):
@@ -907,9 +919,9 @@ def test_k17_readme_pdf_ai_section_number_matches_the_pdf() -> None:
     assert len(set(found)) == 1, f"judge: pdf_report.py AI section numbers: {found}"
     number = found[0]
     refs = []
-    for line in _readme().splitlines():
+    for line in _reference().splitlines():
         for m in re.finditer(r"\bSection (\d+)\b", line):
             if re.search(r"\b(AI|explained|model)\b", line):
                 refs.append(m.group(1))
-    assert refs, "judge: the README has no reference to the PDF AI section"
-    assert all(r == number for r in refs), f"K17: the README AI section numbers {refs}, the PDF has {number}"
+    assert refs, "judge: docs/REFERENCE.md has no reference to the PDF AI section"
+    assert all(r == number for r in refs), f"K17: the AI section numbers of docs/REFERENCE.md are {refs}, the PDF has {number}"

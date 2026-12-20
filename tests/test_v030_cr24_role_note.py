@@ -879,7 +879,7 @@ def test_w7_the_readme_does_not_say_that_the_notice_was_tested_live() -> None:
         re.I,
     )
     claim = re.compile(r"\b(tested|validated|verified|confirmed|checked)\b", re.I)
-    parts = re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", c22.readme())
+    parts = [x for doc in c22.both_docs().values() for x in re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", doc)]
     bad = []
     for part in parts:
         text = live._plain(part)
@@ -891,4 +891,4 @@ def test_w7_the_readme_does_not_say_that_the_notice_was_tested_live() -> None:
             x for x in live._sentences(part)
             if claim.search(x) and not live.NEGATION.search(x) and not re.search(r"\bfake\b", x, re.I)
         ]
-    assert not bad, f"W7: the README says that this was tested: {bad}"
+    assert not bad, f"W7: the README or docs/REFERENCE.md says that this was tested: {bad}"

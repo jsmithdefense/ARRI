@@ -500,7 +500,7 @@ def _can_read_secret(action: str) -> bool:
     Return True if a "/read" action can return a key, a secret or a token.
 
     A wildcard can include such an operation. Thus each wildcard gives True,
-    except those in _PLAIN_WILDCARD_READS. The README tells this limit.
+    except those in _PLAIN_WILDCARD_READS. docs/REFERENCE.md tells this limit.
     """
     if "*" in action:
         return action not in _PLAIN_WILDCARD_READS

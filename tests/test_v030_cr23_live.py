@@ -18,6 +18,8 @@ How the judge reads the contract (judge choices, for the builder):
 - T8: the tests pin the headings, the old boxes and the sentences that stay
   in the changed paragraphs. They do not pin all the other text: read the
   diff of the README for that.
+- CR-25 moved the old text of the README to docs/REFERENCE.md. The tests read
+  the facts there. A test that a text is not there reads the two files.
 """
 
 from __future__ import annotations
@@ -254,8 +256,8 @@ def _plain(text: str) -> str:
 
 def _section(title: str, level: int = 2) -> str:
     """The text below a heading, up to the next heading of that level or above."""
-    m = re.search(rf"(?ms)^#{{{level}}} {re.escape(title)}\n(.*?)(?=^#{{1,{level}}} |\Z)", c22.readme())
-    assert m, f"the README has no section {'#' * level} {title}"
+    m = re.search(rf"(?ms)^#{{{level}}} {re.escape(title)}\n(.*?)(?=^#{{1,{level}}} |\Z)", c22.reference())
+    assert m, f"docs/REFERENCE.md has no section {'#' * level} {title}"
     return m.group(1)
 
 
@@ -275,7 +277,7 @@ def _has(text: str, patterns: tuple) -> bool:
 def _one(parts: list[str], label: str, *patterns: str) -> str:
     """Give the one part that has each pattern."""
     hits = [x for x in parts if _has(x, patterns)]
-    assert len(hits) == 1, f"{label}: {len(hits)} parts of the README have all of {patterns}"
+    assert len(hits) == 1, f"{label}: {len(hits)} parts of docs/REFERENCE.md have all of {patterns}"
     return hits[0]
 
 
@@ -295,7 +297,7 @@ _DIRECT = re.compile(r"\bassign\w*\b[^.:]{0,40}\bdirect(ly)?\b|\bdirect(ly)?[ -]
 
 
 def _opening() -> list[str]:
-    (text,) = [p for p in c22.readme().split("\n\n") if p.startswith("ARRI reads the role assignments")]
+    (text,) = [p for p in c22.reference().split("\n\n") if p.startswith("ARRI reads the role assignments")]
     return _sentences(text)
 
 
@@ -366,7 +368,7 @@ def test_t4_an_agent_identity_is_not_a_type_that_arri_skips() -> None:
     An agent identity is a service principal, so ARRI looks it up. The README
     does not need to name it. A sentence that names it must tell that fact.
     """
-    parts = re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", c22.readme())
+    parts = [x for doc in c22.both_docs().values() for x in re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", doc)]
     skipped = re.compile(rf"could not check|\bother types?\b|\bskip|{_OTHER_TYPE}", re.I)
     bad = [
         x
@@ -375,7 +377,7 @@ def test_t4_an_agent_identity_is_not_a_type_that_arri_skips() -> None:
         if re.search(r"\bagent[ -]identit", x, re.I)
         and (not re.search(r"\bservice principals?\b", x, re.I) or skipped.search(x) or NEGATION.search(x))
     ]
-    assert not bad, f"T4: the README names an agent identity as a type that ARRI skips: {bad}"
+    assert not bad, f"T4: the README or docs/REFERENCE.md names an agent identity as a type that ARRI skips: {bad}"
 
 
 def test_t5_a_role_with_no_definition() -> None:
@@ -567,16 +569,16 @@ _NOT_TESTED = re.compile(r"\bGUI\b|\bPDF\b|\bAI (step|model|text|insight)\b|\bPI
 
 def test_t8_no_claim_that_the_lab_tested_more() -> None:
     bad = []
-    for part in re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", c22.readme()):
+    for part in [x for doc in c22.both_docs().values() for x in re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", doc)]:
         if part.lstrip().startswith("- [ ]"):
             continue
         for x in _sentences(part):
             if re.search(r"\blab\b", x, re.I) and _NOT_TESTED.search(x) and not NEGATION.search(x):
                 bad.append(x)
-    if f"### {LAB}\n" in c22.readme():
+    if f"### {LAB}\n" in c22.reference():
         bad += [x for x in _lab_sentences() if _NOT_TESTED.search(x) and not NEGATION.search(x)]
         bad += [" | ".join(r) for r in _table() if _NOT_TESTED.search(" ".join(r))]
-    assert not bad, f"T8: the README claims a lab test of more: {bad}"
+    assert not bad, f"T8: the README or docs/REFERENCE.md claims a lab test of more: {bad}"
 
 
 def test_t8_the_old_boxes_stay() -> None:
@@ -601,10 +603,11 @@ def test_t8_the_old_boxes_stay() -> None:
 
 
 def test_t8_the_headings_stay() -> None:
-    text = re.sub(r"(?ms)^```.*?^```", "", c22.readme())
+    text = re.sub(r"(?ms)^```.*?^```", "", c22.reference())
     heads = [x for x in re.findall(r"(?m)^#+ .*$", text) if LAB not in x]
+    # CR-25: the text has a new title, and the License section stays in the README.
     assert heads == [
-        "# ARRI: Azure RBAC Risk Intelligence",
+        "# ARRI reference",
         "## Install",
         "## Quick start",
         "## Desktop GUI",
@@ -620,14 +623,13 @@ def test_t8_the_headings_stay() -> None:
         "## Breaking change in v0.3.0",
         "## Potential additions",
         "## What is validated",
-        "## License",
     ], f"T8: {heads}"
 
 
 def test_t8_the_readme_has_no_private_data() -> None:
-    text = c22.readme()
-    guids = re.findall(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", text, re.I)
-    bad = [g for g in guids if not g.startswith("00000000-0000-0000-0000-0000000000") and g.lower() not in js.builtin_roles()]
-    assert not bad, f"README: {len(bad)} IDs are not placeholders"
-    found = re.findall(r"/Users/|/home/|onmicrosoft\.com|[\w.+-]+@[\w-]+\.\w+", text)
-    assert not found, f"README: private data: {found}"
+    for name, text in c22.both_docs().items():
+        guids = re.findall(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", text, re.I)
+        bad = [g for g in guids if not g.startswith("00000000-0000-0000-0000-0000000000") and g.lower() not in js.builtin_roles()]
+        assert not bad, f"{name}: {len(bad)} IDs are not placeholders"
+        found = re.findall(r"/Users/|/home/|onmicrosoft\.com|[\w.+-]+@[\w-]+\.\w+", text)
+        assert not found, f"{name}: private data: {found}"

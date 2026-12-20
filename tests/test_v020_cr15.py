@@ -514,10 +514,12 @@ def test_i8_readme_gui_explain_gives_insight_only() -> None:
 
 
 def test_i8_readme_gui_no_longer_shows_actions_in_the_panel() -> None:
-    section = _gui_explain_text()
-    assert not re.search(r"(?i)remediation actions show as a read-only list", section), (
-        "I8: the README still says the GUI shows the remediation actions"
-    )
-    assert not re.search(r"(?i)panel then shows[^.]*recommended actions", section), (
-        "I8: the README still says the GUI panel shows the recommended actions"
-    )
+    # CR-25: the README is short and has no GUI section. Thus read all of it.
+    readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+    for name, text in {"docs/REFERENCE.md": _gui_explain_text(), "README.md": readme}.items():
+        assert not re.search(r"(?i)remediation actions show as a read-only list", text), (
+            f"I8: {name} still says the GUI shows the remediation actions"
+        )
+        assert not re.search(r"(?i)panel then shows[^.]*recommended actions", text), (
+            f"I8: {name} still says the GUI panel shows the recommended actions"
+        )

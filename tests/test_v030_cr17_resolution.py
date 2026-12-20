@@ -420,19 +420,19 @@ def test_p4_progress_counts_the_principals(run) -> None:
 
 
 def test_p4_readme_states_the_request_count() -> None:
-    text = " ".join((_ROOT / "README.md").read_text(encoding="utf-8").split())
+    text = " ".join(js.REFERENCE.read_text(encoding="utf-8").split())
     assert re.search(r"(one|1) to (three|3) (Microsoft )?Graph requests|up to (three|3) (Microsoft )?Graph requests", text, re.I), (
-        "P4/T3: the README does not state the Graph request count per principal"
+        "P4/T3: docs/REFERENCE.md does not state the Graph request count per principal"
     )
 
 
 def test_j30_readme_states_the_retry_count() -> None:
     # CR-17 J30: each lookup with a 429 gets one retry. Thus one principal
     # needs at most 6 lookup requests.
-    text = " ".join((_ROOT / "README.md").read_text(encoding="utf-8").split())
+    text = " ".join(js.REFERENCE.read_text(encoding="utf-8").split())
     assert re.search(r"(up to|at most) (six|6) (Microsoft )?(Graph )?(lookup )?requests", text, re.I), (
-        "J30: the README does not state at most 6 Graph requests for each principal"
+        "J30: docs/REFERENCE.md does not state at most 6 Graph requests for each principal"
     )
     assert re.search(r"\b429\b|throttl", text, re.I) and re.search(r"\bretr(y|ies|ied)\b", text, re.I), (
-        "J30: the README does not state the retry after a 429 answer"
+        "J30: docs/REFERENCE.md does not state the retry after a 429 answer"
     )

@@ -19,8 +19,9 @@ How the tests read the contract:
 - L2: currentColor can be an attribute of the SVG or a rule of style.css.
 - L3: a text is a string with a space or with a capital letter. A string such
   as "explain-ticked" or "explaining" is a name, and L4 keeps it.
-- L5: the README can use "explained" for a past run. It has no "Explain" as
-  the name of a step or a button.
+- L5: the README and docs/REFERENCE.md (the details, after CR-25) can use
+  "explained" for a past run. They have no "Explain" as the name of a step or
+  a button.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ _API_PY = _ROOT / "src" / "arri" / "gui" / "api.py"
 _MCP_PY = _ROOT / "src" / "arri" / "mcp_server.py"
 _FAKE_JS = _TESTS / "gui" / "fake_api.js"
 _README = _ROOT / "README.md"
+_REFERENCE = _ROOT / "docs" / "REFERENCE.md"
 
 
 def _load(name: str, path: Path):
@@ -679,8 +681,12 @@ def test_l4_prompt_and_mcp_tool_do_not_change() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _readme() -> str:
-    return _README.read_text(encoding="utf-8")
+def _reference() -> str:
+    return _REFERENCE.read_text(encoding="utf-8")
+
+
+def _both_docs() -> dict[str, str]:
+    return {"README.md": _README.read_text(encoding="utf-8"), "docs/REFERENCE.md": _reference()}
 
 
 def _slug(heading: str) -> str:
@@ -688,10 +694,12 @@ def _slug(heading: str) -> str:
 
 
 def test_l5_section_heading_and_links() -> None:
-    text = _readme()
+    text = _reference()
     headings = re.findall(r"(?m)^#{1,6}\s+(.+?)\s*$", text)
     assert re.search(r"(?m)^### Summarize with AI\s*$", base._readme_gui_section()), "L5: no section in Desktop GUI"
-    assert not [h for h in headings if re.match(r"(?i)explain\b", h)], "L5: the README has an Explain heading"
+    for name, doc in _both_docs().items():
+        heads = re.findall(r"(?m)^#{1,6}\s+(.+?)\s*$", doc)
+        assert not [h for h in heads if re.match(r"(?i)explain\b", h)], f"L5: {name} has an Explain heading"
     links = re.findall(r"\]\(#([^)\s]+)\)", text)
     assert "explain" not in links, "L5: a link goes to #explain"
     assert links.count("summarize-with-ai") >= 2, f"L5: links to the section: {links}"
@@ -700,8 +708,8 @@ def test_l5_section_heading_and_links() -> None:
 
 
 def test_l5_text_names_the_new_labels() -> None:
-    m = re.search(r"(?ms)^### Summarize with AI\s*$(.*?)(?=^#{1,3}\s)", _readme())
-    assert m, "L5: the README has no section ### Summarize with AI"
+    m = re.search(r"(?ms)^### Summarize with AI\s*$(.*?)(?=^#{1,3}\s)", _reference())
+    assert m, "L5: docs/REFERENCE.md has no section ### Summarize with AI"
     section = m.group(1)
     assert re.search(r"\*\*Summarize with AI(?::)?\*\*", section), "L5: the section does not name the button of one principal"
     assert re.search(r"Summarize with AI \(", section), "L5: the section does not name the button of the ticked principals"
@@ -709,6 +717,7 @@ def test_l5_text_names_the_new_labels() -> None:
 
 
 def test_l5_no_text_names_explain_as_a_step_or_a_button() -> None:
-    old = [line[:160] for line in _readme().splitlines() if re.search(r"\bExplain(?:ing)?\b", line)]
-    assert not old, f"L5: the README still names Explain: {old}"
-    assert not re.search(r"(?i)\bclick\W+(?:\w+\W+){0,2}explain\b", _readme()), "L5: the README tells the user to click Explain"
+    for name, text in _both_docs().items():
+        old = [line[:160] for line in text.splitlines() if re.search(r"\bExplain(?:ing)?\b", line)]
+        assert not old, f"L5: {name} still names Explain: {old}"
+        assert not re.search(r"(?i)\bclick\W+(?:\w+\W+){0,2}explain\b", text), f"L5: {name} tells the user to click Explain"

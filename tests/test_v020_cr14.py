@@ -1386,11 +1386,11 @@ def _sentences(text: str) -> list[str]:
 
 def test_k9a_readme_names_the_two_providers_and_the_custom_endpoint() -> None:
     section = _readme_gui_section()
-    assert "Ollama (local)" in section, "K9a: the README GUI section does not name 'Ollama (local)'"
-    assert re.search(r"custom endpoint", section, re.I), "K9a: the README GUI section does not name the custom endpoint"
-    assert re.search(r"OpenAI-compatible", section, re.I), "K9a: the README drops the OpenAI-compatible endpoint option"
+    assert "Ollama (local)" in section, "K9a: the GUI section does not name 'Ollama (local)'"
+    assert re.search(r"custom endpoint", section, re.I), "K9a: the GUI section does not name the custom endpoint"
+    assert re.search(r"OpenAI-compatible", section, re.I), "K9a: docs/REFERENCE.md drops the OpenAI-compatible endpoint option"
     assert any(re.search(r"not tested", s, re.I) and re.search(r"provider", s, re.I) for s in _sentences(section)), (
-        "K9a: the README does not say other providers are not tested in this release"
+        "K9a: docs/REFERENCE.md does not say other providers are not tested in this release"
     )
 
 
@@ -1398,13 +1398,13 @@ def test_k9b_readme_sign_out_tenant_field_and_bound_key() -> None:
     section = _readme_gui_section()
     sentences = _sentences(section)
     assert any("Sign out" in s and "CLI" in s and "MCP" in s for s in sentences), (
-        "K9b: the README does not say Sign out also signs out the CLI and the MCP server"
+        "K9b: docs/REFERENCE.md does not say Sign out also signs out the CLI and the MCP server"
     )
     assert re.search(r"\btenant\b", section, re.I) and re.search(r"Tenant \(ID or domain\)|tenant field", section, re.I), (
-        "K9b: the README does not describe the tenant field"
+        "K9b: docs/REFERENCE.md does not describe the tenant field"
     )
     assert any(re.search(r"\bkey\b", s, re.I) and re.search(r"endpoint", s, re.I) and re.search(r"\bonly\b|saved for", s, re.I) for s in sentences), (
-        "K9b: the README does not say the stored key is used only for its endpoint"
+        "K9b: docs/REFERENCE.md does not say the stored key is used only for its endpoint"
     )
 
 
