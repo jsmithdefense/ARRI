@@ -1,20 +1,27 @@
 """
 Judge tests for v0.3.0, CR-24: the notice about a role definition that ARRI
-cannot read (W1 to W7). The judge wrote them from the contract, before the code.
+cannot read (W1 to W7, and the rulings R1 to R5). The judge wrote them from the
+contract, before the code.
 
 No test calls Azure, Microsoft Graph or a model.
 
 How the judge reads the contract (judge choices, for the builder):
 - W1 "None for all four lists in each block": one block with data makes the
-  definition usable, also when another block has no data.
-- W2: the two subscriptions of these tests both give the assignment (it is at
-  a management group). The contract is not clear for an assignment that only
-  one subscription gives, when only the other one has the definition. No test
-  pins that case.
+  definition usable, also when another block has no data (R5).
+- R1: an assignment counts when ARRI ranked it without a usable definition of
+  its role. Thus it counts when only an other subscription has the definition.
+- R2: the tests compare the scan with a scan in which the two definitions are
+  usable. All facts must be the same. The condition inside the usable
+  definition is a part of its data, so the limited tier stays too.
+- R1 and R2, one open case: only the subscription with no permission data
+  gives an assignment of the role. The test permits the two results that agree
+  with R1: the tier other and a notice, or the class of the usable definition
+  and no notice. It refuses the tier other without a notice.
 - W4, terminal: the notices are between the ranking text and the line
   "Report saved to". W4, PDF: they are between the ranking text and the
   text about equal ranks. Nothing else is there.
-- W6: the pins hold the values from before CR-24.
+- W6: the pins hold the values from before CR-24. R2 is the one permitted
+  change of a rank, and no pin of W6 has that case.
 - W7: the tests check facts, not sentences.
 """
 
@@ -268,6 +275,246 @@ def test_w2_usable_in_one_subscription(monkeypatch, tmp_path, name, bad, order) 
     _hold(t, P(1), ROLE_A, MG, visible_in=[S1, S2])
     _hold(t, P(2), ROLE_B, MG, visible_in=[S1, S2])
     _check(cs.scan(monkeypatch, tmp_path / "two", t), 1)
+
+
+# ===========================================================================
+# R1. ARRI ranked the assignment without a usable definition
+# ===========================================================================
+
+
+def _facts(run, who: str) -> tuple:
+    """The role name, the class, the tier and the rank of a principal with one assignment."""
+    a = cs.first_assignment(run, who)
+    return a["role_name"], a["classification"], a["access_tier"], run.principal(who)["rank"]
+
+
+def _neighbors(t) -> None:
+    """One principal for each tier that the role A can get by a fault: full control, other, read only."""
+    t.add(P(7), "User", cs.CONTRIBUTOR, js.sub_scope(S1))
+    t.add(P(8), "User", cs.BLOB_WRITER, js.sub_scope(S1, "rg-n"))
+    t.add(P(9), "User", cs.READER, js.sub_scope(S1, "rg-n"))
+
+
+UNKNOWN = ("UNKNOWN_ROLE", "custom_or_unknown", "other")
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+def test_r1_only_the_other_subscription_has_the_definition(monkeypatch, tmp_path, order) -> None:
+    t = _tenant({(S1, ROLE_A): ABSENT}, ORDERS[order])
+    _neighbors(t)
+    _hold(t, P(1), ROLE_A)
+    run = cs.scan(monkeypatch, tmp_path, t)
+    assert _facts(run, P(1)) == (*UNKNOWN, 2), f"R1: ARRI does not use the definition of the other subscription: {_facts(run, P(1))}"
+    _check(run, 1, "R1")
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+def test_r1_each_subscription_gives_its_own_assignment(monkeypatch, tmp_path, order) -> None:
+    """The role is usable in S2 and absent in S1. Only the assignment of S1 counts."""
+    t = _tenant({(S1, ROLE_A): ABSENT}, ORDERS[order])
+    _neighbors(t)
+    _hold(t, P(1), ROLE_A)
+    _hold(t, P(2), ROLE_A, js.sub_scope(S2))
+    run = cs.scan(monkeypatch, tmp_path, t)
+    assert _facts(run, P(1)) == (*UNKNOWN, 3), f"R1: {_facts(run, P(1))}"
+    assert _facts(run, P(2)) == (NAMES[ROLE_A], "privilege_escalation", "change_access", 1), f"R1: {_facts(run, P(2))}"
+    _check(run, 1, "R1")
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["none", "empty"])
+@pytest.mark.parametrize("bad", [(S1,), (S1, S2)], ids=["one", "both"])
+def test_r1_a_definition_with_no_role_name(monkeypatch, tmp_path, value, bad) -> None:
+    """The definition has permissions, but ARRI shows UNKNOWN_ROLE."""
+    t = _tenant(None, TWO)
+
+    def edit(sub, preview, items):
+        for item in items:
+            if sub in bad and item.name == ROLE_A:
+                item.role_name = value
+        return items
+
+    t.edit = edit
+    _hold(t, P(1), ROLE_A)
+    _hold(t, P(2), ROLE_A, js.sub_scope(S2))
+    _hold(t, P(3), ROLE_A, MG, visible_in=[S1, S2])
+    run = cs.scan(monkeypatch, tmp_path, t)
+    assert _facts(run, P(1))[:3] == UNKNOWN, f"R1: {_facts(run, P(1))}"
+    # With one good subscription, its own assignment and the duplicate have a usable definition.
+    for who in (P(2), P(3)):
+        assert (_facts(run, who)[:3] == UNKNOWN) is (len(bad) == 2), f"R1: {_facts(run, who)}"
+    _check(run, 3 if len(bad) == 2 else 1, "R1")
+
+
+# ===========================================================================
+# R2. A definition with no permission data does not replace a usable one
+# ===========================================================================
+
+_WRITE_IF = {**_EMPTY, "actions": [cs.WRITE], "condition": cs.clause(cs.WRITE, cs.req(cs.READER)), "conditionVersion": "2.0"}
+# The usable definition of the role A: its blocks, the class, the tier, the trigger.
+KINDS = {
+    "change_access": ([{**_EMPTY, "actions": ["Microsoft.Authorization/*"]}], "privilege_escalation", "change_access", "microsoft.authorization/*"),
+    "limited": ([_WRITE_IF], "privilege_escalation", cs.LIMITED, cs.WRITE.lower()),
+    "read_only": ([_GOOD], "read_only", "read_only", "*/read"),
+}
+NO_DATA = [x for x in NOT_USABLE if x != "absent"]
+# The rank of the holder at the management group, next to the principals of _neighbors().
+RANKS = {"change_access": 1, "limited": 2, "read_only": 3}
+
+
+def _merge_tenant(kind: str, second, order: str, mode: str):
+    """
+    The role A is usable in S1. second is the value of S2. mode: "duplicate"
+    is one assignment at a management group, "own" is one assignment in each
+    subscription.
+    """
+    t = _tenant({(S1, ROLE_A): KINDS[kind][0], (S2, ROLE_A): second}, ORDERS[order])
+    _neighbors(t)
+    if mode == "duplicate":
+        _hold(t, P(1), ROLE_A, MG, visible_in=[S1, S2])
+    else:
+        _hold(t, P(1), ROLE_A)
+        _hold(t, P(2), ROLE_A, js.sub_scope(S2))
+    return t
+
+
+def _data(source: dict) -> dict:
+    """The data that R2 protects. N32 does not say which subscription the record of a duplicate names."""
+    out = json.loads(json.dumps({k: source[k] for k in ("principals", "role_classifications", "subscriptions")}))
+    for p in out["principals"]:
+        for a in p["assignments"]:
+            a.pop("subscription_id", None)
+    return out
+
+
+def _role(source: dict, key: str) -> dict:
+    (item,) = [r for r in source["role_classifications"] if r[key] == NAMES[ROLE_A]]
+    return item
+
+
+def _compare(monkeypatch, tmp_path, kind: str, second, order: str, mode: str) -> None:
+    good = cs.scan(monkeypatch, tmp_path / "good", _merge_tenant(kind, KINDS[kind][0], order, mode))
+    run = cs.scan(monkeypatch, tmp_path / "run", _merge_tenant(kind, second, order, mode))
+    _, bucket, tier, trigger = KINDS[kind]
+    # The facts of the role, then of each assignment.
+    item = _role(run.result, "role_name")
+    assert (item["classification"], item["access_tier"], item["triggering_action"]) == (bucket, tier, trigger), f"R2: the role: {item}"
+    assert item["basis"] == "microsoft_rule" and item["source"], f"R2: the role: {item}"
+    item = _role(run.report, "role")
+    assert (item["bucket"], item["access_tier"], item["triggering_action"]) == (bucket, tier, trigger), f"R2: the role in the report: {item}"
+    for who in [P(1)] if mode == "duplicate" else [P(1), P(2)]:
+        for label, p in (("result", run.principal(who)), ("report", run.rp(who))):
+            (a,) = p["assignments"]
+            got = (a["classification"], a["access_tier"], p["access_tier"], a["triggering_action"], a["basis"])
+            assert got == (bucket, tier, tier, trigger, "microsoft_rule"), f"R2: the {label}: {got}"
+            assert a["source"], f"R2: the {label} has no source: {a}"
+    if mode == "duplicate":
+        assert run.principal(P(1))["rank"] == run.rp(P(1))["rank"] == RANKS[kind], "R2: the rank"
+    # All the other data is the data of the scan with two usable definitions.
+    assert _data(run.result) == _data(good.result), "R2: the result is not the result of the usable definition"
+    assert _data(run.report) == _data(good.report), "R2: the report is not the report of the usable definition"
+    _check(run, 0, "R2")
+    # R3: a definition with no permission data sets the notice about conditions.
+    assert run.result["summary"]["condition_note"] == cs.NOTE, run.result["summary"]
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+@pytest.mark.parametrize("name", NO_DATA)
+def test_r2_each_form_of_no_permission_data(monkeypatch, tmp_path, name, order) -> None:
+    _compare(monkeypatch, tmp_path, "change_access", NOT_USABLE[name], order, "duplicate")
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+@pytest.mark.parametrize(
+    ("kind", "mode"), [("limited", "duplicate"), ("read_only", "duplicate"), ("change_access", "own"), ("read_only", "own")]
+)
+def test_r2_each_kind_of_role(monkeypatch, tmp_path, kind, mode, order) -> None:
+    _compare(monkeypatch, tmp_path, kind, [_NONE], order, mode)
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+def test_r2_a_limited_role_with_its_own_assignments(monkeypatch, tmp_path, order) -> None:
+    """The role and the assignment of S1 stay limited. The contract does not give the tier of the assignment of S2."""
+    run = cs.scan(monkeypatch, tmp_path, _merge_tenant("limited", [_NONE], order, "own"))
+    item = _role(run.result, "role_name")
+    assert (item["classification"], item["access_tier"]) == ("privilege_escalation", cs.LIMITED), f"R2: {item}"
+    assert _facts(run, P(1))[1:3] == ("privilege_escalation", cs.LIMITED), f"R2: {_facts(run, P(1))}"
+    assert _facts(run, P(2))[1] == "privilege_escalation", f"R2: {_facts(run, P(2))}"
+    _check(run, 0, "R2")
+
+
+@pytest.mark.parametrize("mode", ["duplicate", "own"])
+@pytest.mark.parametrize("order", list(ORDERS))
+def test_r2_the_terminal(monkeypatch, tmp_path, capsys, order, mode) -> None:
+    t = _merge_tenant("change_access", None, order, mode)
+    cli = js.run_cli_fake(monkeypatch, tmp_path, capsys, t, cs.graph_for(t))
+    lines = cli.out.splitlines()
+    (row,) = [x for x in lines if x.startswith(f"{NAMES[ROLE_A]} ")]
+    assert row.split() == [NAMES[ROLE_A], "privilege_escalation", "microsoft.authorization/*"], f"R2: the role table: {row}"
+    rows = [x for x in lines if x.startswith(f"  - {NAMES[ROLE_A]} |")]
+    assert len(rows) == (1 if mode == "duplicate" else 2), f"judge: {rows}"
+    for x in rows:
+        for part in ("| Tier = change access |", "| Action = microsoft.authorization/* |", "| Classification = privilege_escalation |"):
+            assert part in x, f"R2: no {part!r} in {x}"
+    first = [x for x in lines if x.startswith("Rank ")][: len(rows)]
+    assert all(x.startswith("Rank 1 | ") and NAMES[ROLE_A] in x for x in first), f"R2: the first principals are {first}"
+    assert PART not in cli.out + cli.err, "R2: the assignment counts in the notice"
+
+
+_TWO_USABLE = {
+    # Two usable definitions: the class of the last subscription, and the higher role tier, as before CR-24.
+    "read_only_last": ("change_access", [_GOOD], "s1_first", ("read_only", "read_only", "*/read"), "change_access"),
+    "change_access_last": ("change_access", [_GOOD], "s2_first", ("privilege_escalation", "change_access", "microsoft.authorization/*"), "change_access"),
+    # Empty lists are data (W1). Thus the role with no class is not a definition with no data.
+    "empty_lists_last": ("change_access", [_EMPTY], "s1_first", ("custom_or_unknown", "other", None), "change_access"),
+    "empty_lists_first": ("change_access", [_EMPTY], "s2_first", ("privilege_escalation", "change_access", "microsoft.authorization/*"), "change_access"),
+}
+
+
+@pytest.mark.parametrize("mode", ["duplicate", "own"])
+@pytest.mark.parametrize("case", list(_TWO_USABLE))
+def test_r2_two_usable_definitions_stay_as_before(monkeypatch, tmp_path, case, mode) -> None:
+    kind, second, order, want, role_tier = _TWO_USABLE[case]
+    run = cs.scan(monkeypatch, tmp_path, _merge_tenant(kind, second, order, mode))
+    for who in [P(1)] if mode == "duplicate" else [P(1), P(2)]:
+        a = cs.first_assignment(run, who)
+        assert (a["classification"], a["access_tier"], a["triggering_action"]) == want, f"R2: {a}"
+    assert _role(run.result, "role_name")["access_tier"] == role_tier, f"R2: {_role(run.result, 'role_name')}"
+
+
+def test_r2_two_usable_definitions_do_not_count(monkeypatch, tmp_path) -> None:
+    for case, (kind, second, order, _, _) in _TWO_USABLE.items():
+        _check(cs.scan(monkeypatch, tmp_path / case, _merge_tenant(kind, second, order, "own")), 0, f"R2: {case}")
+
+
+S3 = c22.S3
+
+
+@pytest.mark.parametrize("at", [0, 1, 2], ids=["first", "middle", "last"])
+def test_r2_two_usable_definitions_and_one_with_no_data(monkeypatch, tmp_path, at) -> None:
+    """The last usable definition gives the class. The place of the definition with no data does not count."""
+    subs = [(S1, "judge-sub-one"), (S2, "judge-sub-two")]
+    subs.insert(at, (S3, "judge-sub-three"))
+    t = _tenant({(S1, ROLE_A): KINDS["change_access"][0], (S2, ROLE_A): [_GOOD], (S3, ROLE_A): [_NONE]}, subs)
+    _hold(t, P(1), ROLE_A, MG, visible_in=[S1, S2, S3])
+    run = cs.scan(monkeypatch, tmp_path, t)
+    a = cs.first_assignment(run, P(1))
+    assert (a["classification"], a["access_tier"], a["triggering_action"], a["basis"]) == ("read_only", "read_only", "*/read", "microsoft_rule"), f"R2: {a}"
+    assert _role(run.result, "role_name")["access_tier"] == "change_access", "R2: the role tier of two usable definitions"
+    _check(run, 0, "R2")
+
+
+@pytest.mark.parametrize("order", list(ORDERS))
+def test_r1_r2_only_the_subscription_with_no_data_gives_the_assignment(monkeypatch, tmp_path, order) -> None:
+    """S1 has a usable definition, but no assignment of the role. The tier and the notice must agree (R1)."""
+    t = _tenant({(S2, ROLE_A): [_NONE]}, ORDERS[order])
+    _neighbors(t)
+    _hold(t, P(1), ROLE_A, js.sub_scope(S2))
+    run = cs.scan(monkeypatch, tmp_path, t)
+    role, bucket, tier, _ = _facts(run, P(1))
+    assert role == NAMES[ROLE_A], f"R4: ARRI shows the name of the role, not {role}"
+    allowed = {("custom_or_unknown", "other"): 1, ("privilege_escalation", "change_access"): 0}
+    assert (bucket, tier) in allowed, f"R1: {(bucket, tier)}"
+    _check(run, allowed[bucket, tier], "R1")
 
 
 # ===========================================================================
@@ -601,9 +848,18 @@ def test_w7_the_item_keeps_its_other_facts() -> None:
     live._says(live._sentences(item), "W7", r"\blab\b", r"\b(occur|happen|see|seen|show|find|found)", no=True)
 
 
+def test_r4_the_item_covers_a_definition_with_no_permission_data() -> None:
+    item = _limit()
+    assert re.search(r"\b(no|without|lacks?|missing)\b[^.;]{0,30}\bpermissions?\b", item, re.I), f"R4: no permission data: {item}"
+    named = [x for x in live._sentences(item) if re.search(r"\bname\b", x) and re.search(r"\brole\b", x)]
+    assert named, f"R4: the item does not say that ARRI shows the name of the role: {item}"
+
+
 def test_w7_the_readme_does_not_say_that_the_notice_was_tested_live() -> None:
     about = re.compile(
-        r"UNKNOWN_ROLE|\b(no|missing|absent|without an?|could not read the|cannot read the) (role )?definitions?\b", re.I
+        r"UNKNOWN_ROLE|\b(no|missing|absent|without an?|could not read the|cannot read the) (role )?definitions?\b"
+        r"|\b(no|without) permission data\b",
+        re.I,
     )
     claim = re.compile(r"\b(tested|validated|verified|confirmed|checked)\b", re.I)
     parts = re.split(r"\n\s*\n|\n(?=\s*(?:[-*|#]|\d+\.)\s?)", c22.readme())
