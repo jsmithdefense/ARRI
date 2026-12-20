@@ -315,6 +315,9 @@ def generate_pdf_report(report_path: str) -> str:
     story.append(_p(str(ranking.get("basis_text") or RANKING_BASIS_TEXT), note_style))
     if metadata.get("condition_note"):
         story.append(_p(metadata["condition_note"], note_style))
+    # An older report file does not have this key (CR-24 W4).
+    if metadata.get("role_definition_note"):
+        story.append(_p(metadata["role_definition_note"], note_style))
     story.append(_p(EQUAL_RANK_TEXT, note_style))
     story.append(Spacer(1, 0.16 * inch))
 

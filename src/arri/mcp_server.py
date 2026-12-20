@@ -366,6 +366,8 @@ async def azure_rbac_most_access(
         "subscriptions_skipped": result["summary"]["subscriptions_skipped"],
         # The notice of CR-20 N5, or None.
         "condition_note": result["summary"]["condition_note"],
+        # The notice of CR-24 W3, or None.
+        "role_definition_note": result["summary"]["role_definition_note"],
     }
     # Outside demo mode, tell the client which account the analysis used.
     if "signed_in_as" in result["summary"]:

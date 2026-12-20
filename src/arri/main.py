@@ -69,6 +69,7 @@ from .risk_model import (
     owner_flag_text,
     rank_principals,
     resolution_label,
+    role_definition_note,
     shown_line,
     subscription_summaries,
 )
@@ -573,6 +574,8 @@ class ScanResult:
     role_access: dict = field(default_factory=dict)
     # CONDITIONS_NOT_READ_TEXT, or None when all reads were good (CR-20 N5).
     condition_note: Optional[str] = None
+    # The text of risk_model.role_definition_note, or None (CR-24 W3).
+    role_definition_note: Optional[str] = None
     # The number of visible subscriptions that are not Enabled (CR-22 F3).
     subscriptions_skipped: int = 0
 
@@ -779,6 +782,9 @@ def run_scan(
         tenant_id=tenant_id,
         role_access=role_access,
         condition_note=condition_note,
+        # An assignment counts when ARRI ranked it without a usable
+        # definition of its role (CR-24 R1).
+        role_definition_note=role_definition_note(sum(r.role_name not in usable_roles for r in records)),
         subscriptions_skipped=subscriptions_skipped,
     )
 
@@ -1164,6 +1170,8 @@ def _run() -> None:
     print(RANKING_BASIS_TEXT)
     if scan.condition_note:
         print(scan.condition_note)
+    if scan.role_definition_note:
+        print(scan.role_definition_note)
     print(f"Report saved to {report_path}")
     names = {(p.principal_id, p.principal_type): scan.name(p.principal_id) for p in top_principals}
     run_ai_enrichment(

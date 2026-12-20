@@ -78,6 +78,7 @@ _SUMMARY_KEYS = (
     "principals_found",
     "ai_enrichment",
     "condition_note",
+    "role_definition_note",
 )
 # The R2 items of the subscriptions (CR-17 G4). The order is by name.
 _SUBSCRIPTION_KEYS = (

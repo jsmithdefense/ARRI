@@ -211,6 +211,19 @@ CONDITIONS_NOT_READ_TEXT = (
     "that a condition limits can rank too high."
 )
 
+
+def role_definition_note(count: int) -> Optional[str]:
+    """
+    Make the notice about the assignments that ARRI ranked without a usable
+    role definition (CR-24 W3). count is their number. With 0, give None.
+    """
+    if count < 1:
+        return None
+    if count == 1:
+        return "ARRI could not read the role definition of 1 assignment. Its principal can rank too low."
+    return f"ARRI could not read the role definition of {count} assignments. Their principals can rank too low."
+
+
 # The CLI, the GUI and the PDF show this number of principals first. The GUI
 # can show more, up to DETAIL_LIMIT. The report file has the full detail of
 # that many principals, and a short form of each principal (CR-22 S1, S2).

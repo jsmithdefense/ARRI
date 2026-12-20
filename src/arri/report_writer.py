@@ -159,6 +159,8 @@ def write_report(scan: Any, top_principals: list[Any], shown: Optional[int] = No
         "ranking": ranking_metadata(),
         # The notice of CR-20 N5, or None.
         "condition_note": scan.condition_note,
+        # The notice of CR-24 W3, or None.
+        "role_definition_note": scan.role_definition_note,
         # The tenant of the sign-in, or None (demo mode, or not known). The
         # CLI, the PDF, the GUI and the model payloads show "<tenant-id>" in
         # place of it (CR-17 J33). Only the report file keeps it.

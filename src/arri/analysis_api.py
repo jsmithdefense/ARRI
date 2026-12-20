@@ -338,6 +338,8 @@ def run_analysis(
             "ai_enrichment": False,
             # The notice of CR-20 N5, or None.
             "condition_note": scan.condition_note,
+            # The notice of CR-24 W3, or None.
+            "role_definition_note": scan.role_definition_note,
         },
         "subscriptions": [dict(s) for s in scan.subscriptions],
         "role_classifications": [

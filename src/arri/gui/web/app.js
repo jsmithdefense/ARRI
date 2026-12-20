@@ -917,6 +917,9 @@
       // The notice of a failed read of the conditions (CR-20 N5).
       $("condition-note").textContent = s.condition_note || "";
       show("condition-note", Boolean(s.condition_note));
+      // The notice about role definitions that ARRI could not read (CR-24 W4).
+      $("role-definition-note").textContent = s.role_definition_note || "";
+      show("role-definition-note", Boolean(s.role_definition_note));
 
       // The subscriptions, in name order. The numbers are columns, not a
       // rank (CR-17 R2).
