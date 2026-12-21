@@ -350,7 +350,7 @@ def test_j20_lookup_follows_no_redirect(monkeypatch, code) -> None:
 
 @pytest.mark.parametrize("code", _REDIRECTS)
 def test_j20_member_count_follows_no_redirect(monkeypatch, code) -> None:
-    w = _redirect(f"/beta/groups/{P}/members/$count", code)
+    w = _redirect(f"/v1.0/groups/{P}/members/$count", code)
     js.install_wire(monkeypatch, w)
     js.install_sleep(monkeypatch)
     value = main_mod.get_group_member_count(js.FakeCredential(), P)
@@ -408,7 +408,7 @@ def test_j21_lookup_429_two_times_is_other(monkeypatch) -> None:
 
 
 def test_j21_member_count_429_then_200(monkeypatch) -> None:
-    path = f"/beta/groups/{P}/members/$count"
+    path = f"/v1.0/groups/{P}/members/$count"
     w = js.WireGraph().on(path, _limited(None), js.WireGraph.text("5"))
     js.install_wire(monkeypatch, w)
     sleep = js.install_sleep(monkeypatch)
@@ -418,7 +418,7 @@ def test_j21_member_count_429_then_200(monkeypatch) -> None:
 
 
 def test_j21_member_count_429_two_times_is_none(monkeypatch) -> None:
-    path = f"/beta/groups/{P}/members/$count"
+    path = f"/v1.0/groups/{P}/members/$count"
     w = js.WireGraph().on(path, _limited("1"), _limited("1"), js.WireGraph.text("5"))
     js.install_wire(monkeypatch, w)
     js.install_sleep(monkeypatch)

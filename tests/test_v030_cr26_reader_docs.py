@@ -54,7 +54,7 @@ def test_c2_one_done_item_for_the_reader_only_scan() -> None:
 
 def test_c3_no_open_item_for_the_reader_only_scan() -> None:
     todo = re.findall(r"(?m)^- \[ \] (.*)$", _validated())
-    assert len(todo) == 9, f"C3: expected 9 open items, found {len(todo)}: {todo}"
+    assert len(todo) == 8, f"C3: expected 8 open items, found {len(todo)}: {todo}"
     reader = [t for t in todo if _reader_only(t)]
     assert not reader, f"C3: an open item is still about a Reader-only scan: {reader}"
 

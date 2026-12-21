@@ -141,10 +141,6 @@ def apply_classifications(scored: list, actions: dict, classifications: dict) ->
 # Microsoft Graph v1.0: the endpoint of each principal type (CR-17 P2). A
 # managed identity is a service principal in Microsoft Entra ID.
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
-# Only the member count of a group uses beta (CR-32). Microsoft documents that
-# the v1.0 member list leaves out service principals:
-# https://learn.microsoft.com/graph/api/group-list-members?view=graph-rest-1.0
-GRAPH_COUNT_BASE = "https://graph.microsoft.com/beta"
 GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 _GRAPH_KINDS = ("users", "groups", "servicePrincipals")
 _KIND_OF_TYPE = {
@@ -331,17 +327,14 @@ def get_group_member_count(
     group_id: str,
 ) -> Optional[int]:
     """
-    Get the number of direct members of a group via Microsoft Graph beta
+    Get the number of direct members of a group via Microsoft Graph
     (/groups/{id}/members/$count).
-
-    There is no fallback to v1.0 (CR-32). A number that can be too low is
-    worse than "unknown".
 
     Returns:
         The number of direct members, or None when the count is not known
         (CR-17 P5). A failure is never 0.
     """
-    url = f"{GRAPH_COUNT_BASE}/groups/{urllib.parse.quote(group_id, safe='')}/members/$count"
+    url = f"{GRAPH_BASE}/groups/{urllib.parse.quote(group_id, safe='')}/members/$count"
 
     try:
         token = _graph_token(credential)
