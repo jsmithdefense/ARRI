@@ -52,7 +52,7 @@ In each tier, a wider scope ranks higher. This order is [ARRI's choice](docs/REF
 
 ## Limits
 
-- ARRI does not show group members, PIM eligible roles or Microsoft Entra roles.
+- Not shown: group members, PIM eligible roles, Microsoft Entra roles, app permissions, app owners, last use.
 - The results were checked only in [one small lab](docs/REFERENCE.md#lab-result-2026-12-19), on macOS.
 - This early release is not stable.
 

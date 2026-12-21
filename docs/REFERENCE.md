@@ -116,7 +116,7 @@ Limits:
 |---|---|---|
 | Sign-in | A browser sign-in with the public "Microsoft Azure CLI" application. ARRI registers no application. | Delegated: ARRI has the access of the signed-in user, no more. Your Conditional Access policies for Azure management and Microsoft Graph apply. |
 | Azure Resource Manager | Lists subscriptions, and reads role assignments and role definitions | Read only. The built-in `Reader` role includes these read operations. |
-| Microsoft Graph | The names of principals, the check for deleted principals and the member counts of groups | Read only. Microsoft documents that a member user with the default permissions has enough. ARRI sends one to three Graph lookups for each principal of the scan. When Graph answers a lookup with HTTP 429 (throttled), ARRI waits for the Retry-After time (at most 10 seconds) and retries that lookup one time. Thus one principal needs at most 6 Graph requests. A group also needs one request for its member count, and one retry of it after a 429. |
+| Microsoft Graph | The names of principals, the check for deleted principals and the member counts of groups | Read only. Microsoft documents that a member user with the default permissions has enough. ARRI sends one to three Graph lookups for each principal of the scan. When Graph answers a lookup with HTTP 429 (throttled), ARRI waits for the Retry-After time (at most 10 seconds) and retries that lookup one time. Thus one principal needs at most 6 Graph requests. A group also needs one request for its member count (beta version of Microsoft Graph), and one retry of it after a 429. |
 | AI endpoint | The optional AI step, only when you set an endpoint | The CLI sends data only after your `y`. The GUI sends data only after **Send** in the confirm step (once for each endpoint in a window). The MCP tool sends data only when the client sets `dry_run` to false. |
 | Your machine | The tokens, `~/.arri/signin.json`, and the reports | The reports hold names, IDs and scope paths. Protect them. On macOS and Linux, only your user can read the report files (mode 600). |
 
@@ -285,6 +285,9 @@ Microsoft also calls a role that a condition limits a [privileged role](https://
 ### Known limits
 
 - ARRI ranks only standing access that is assigned directly. It does not expand group members: a group is one principal. It does not read PIM eligible assignments or deny assignments.
+- The number of direct members of a group comes from the beta version of Microsoft Graph. Microsoft documents that the [v1.0 list of group members](https://learn.microsoft.com/graph/api/group-list-members?view=graph-rest-1.0) leaves out service principals, and a managed identity is a service principal. Microsoft can change the beta version at any time. If the request fails, ARRI shows "unknown direct members". The count was not tested on a live group that has a service principal in it. ARRI v0.3.0 used the v1.0 count. Microsoft does not say if that count has the same gap as the list, and ARRI did not test it. Thus a count from ARRI v0.3.0 can be too low. This limit is only about the count: a service principal that has a role assignment of its own is in the ranked list, also in ARRI v0.3.0.
+- ARRI does not read the API permissions of an app (app roles and delegated grants, for example in Microsoft Graph) or the owners of an app. An app can thus have much access that ARRI does not show, and an owner of an app can add a credential and use the access of that app.
+- ARRI does not read when a principal last signed in or last used its access. Access that nobody uses looks the same as access in daily use.
 - Access through [Azure Lighthouse](https://learn.microsoft.com/azure/lighthouse/concepts/architecture) (a different tenant that manages your subscription) is not in the list.
 - ARRI lists only the access from Azure role assignments. It does not read access that a service gives inside itself, for example [Key Vault access policies](https://learn.microsoft.com/azure/key-vault/general/assign-access-policy), the [ACLs of Data Lake Storage](https://learn.microsoft.com/azure/storage/blobs/data-lake-storage-access-control) and the [data role assignments of Azure Cosmos DB](https://learn.microsoft.com/azure/cosmos-db/how-to-connect-role-based-access-control).
 - A principal that can run code on a resource, for example a virtual machine or a web app, can use the managed identity of that resource. ARRI does not follow that.
@@ -344,11 +347,12 @@ ARRI does not do these things. They are ideas for whoever builds on ARRI, with n
 - [x] The test suite passes on macOS. CI runs it on Linux with Python 3.11 and 3.15 for each push and pull request, with a secret scan.
 - [x] CI installs ARRI with pipx on a clean runner and runs `arri --help` and `arri-mcp --help`. A separate CI job runs `arri --demo` with the outbound network blocked.
 - [x] A live sign-in and two scans on macOS against a test tenant (2026-12-14).
-- [x] A local model run with Ollama on the demo tenant (2026-12-14). This shows that the local path works. It is not a model benchmark.
+- [x] A local model run with Ollama on the demo tenant (2026-12-14). This shows that the local path worked on a version before v0.3.0. It is not a model benchmark. The AI step was not run with a real model on v0.3.0.
 - [x] `arri-mcp` as its own process: an MCP client listed the tools and called one on the demo tenant.
 - [x] The ranking and the orphan list against one small lab with known access (2026-12-19). See [Lab result](#lab-result-2026-12-19).
 - [x] Conditions, and the read with the preview API version, against one small lab (2026-12-19)
 - [ ] Management-group and root inheritance, and more than one subscription, on live Azure
+- [ ] The member count of a group that has a service principal in it, on live Azure
 - [x] A scan with only the Reader role (2026-12-20, v0.3.0): a user with only `Reader` on one subscription in a test tenant. The 3 role assignments (an Owner, that user and a deleted user) matched the Azure portal. The deleted user was the only orphan, and no principal showed "Could not check".
 - [ ] The GUI and the PDF, checked row by row on live data
 - [ ] Sign-in on Windows and on a Linux desktop
