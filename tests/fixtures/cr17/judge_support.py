@@ -9,7 +9,8 @@ or a key store. No helper opens a network connection.
   replaces AuthorizationManagementClient. A management-group or root
   assignment comes back from the list of each subscription that it covers,
   with the same role assignment ID (contract S4, L2).
-- FakeGraph: a fake Microsoft Graph v1.0. It answers per endpoint (users,
+- FakeGraph: a fake Microsoft Graph. The lookups are on v1.0, and the member
+  count of a group is on beta (CR-32). It answers per endpoint (users,
   groups, servicePrincipals) and per principal ID: 200 with a JSON object,
   an HTTP error (401, 403, 404, 429, 500), a time-out, a network error, or a
   200 reply that is not JSON. Each endpoint that has no answer for an ID
@@ -55,6 +56,8 @@ from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
+
+import pytest
 
 _ROOT = Path(__file__).resolve().parents[3]
 # CR-25: README.md is short. The details are in docs/REFERENCE.md.
@@ -372,7 +375,9 @@ class _Response:
 
 class FakeGraph:
     """
-    A fake Graph v1.0. Each answer is one of:
+    A fake Graph. It accepts a lookup of a principal only on v1.0, and the
+    member count of a group only on beta (CR-32 G1 to G3). Each other path
+    stops the test. Each answer is one of:
       ("json", obj)   HTTP 200 with the JSON text of obj
       ("http", code)  an HTTPError with that code
       ("timeout",)    a TimeoutError
@@ -434,9 +439,15 @@ class FakeGraph:
         parsed = urllib.parse.urlsplit(full)
         assert parsed.hostname == "graph.microsoft.com", f"judge: a request to a host that is not Graph: {full}"
         path = urllib.parse.unquote(parsed.path)
-        m = re.match(r"^/v1\.0/(users|groups|servicePrincipals)/([^/]+)(/members/\$count)?/?$", path)
-        assert m, f"judge: a Graph request that the fake does not know: {full}"
-        kind, oid, count = m.group(1), m.group(2), bool(m.group(3))
+        lookup = re.match(r"^/v1\.0/(users|groups|servicePrincipals)/([^/]+)/?$", path)
+        member_count = re.match(r"^/beta/(groups)/([^/]+)/members/\$count/?$", path)
+        m = lookup or member_count
+        if not m:
+            # ARRI catches each Exception of a Graph request, also an
+            # AssertionError. pytest.fail raises a BaseException. Thus ARRI
+            # cannot change a wrong path into "unknown" or "unresolved".
+            pytest.fail(f"judge: a Graph request that the fake does not know: {full}")
+        kind, oid, count = m.group(1), m.group(2), bool(member_count)
         self.requests.append({"kind": kind, "id": oid, "count": count, "url": full, "headers": headers})
         if count:
             answer = self.count_answers.get(oid.lower(), ("http", 404))
