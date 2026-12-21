@@ -296,4 +296,5 @@ def test_t6_what_is_validated_does_not_claim_more() -> None:
     section = re.search(r"(?ms)^## What is validated\n(.*?)(?=^## |\Z)", c22.reference()).group(1)
     done = re.findall(r"(?m)^- \[x\] (.*)$", section)
     # CR-23 T6 adds the two lab items to the 5 items from before CR-22. CR-26 adds the Reader-only scan.
-    assert len(done) == 8, f"T6: docs/REFERENCE.md has {len(done)} validated items, not 8: {done}"
+    # CR-32 adds the member count of a group with a service principal.
+    assert len(done) == 9, f"T6: docs/REFERENCE.md has {len(done)} validated items, not 9: {done}"
