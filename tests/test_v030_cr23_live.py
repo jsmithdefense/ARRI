@@ -408,8 +408,9 @@ def test_t6_the_two_lab_items_have_a_tick() -> None:
     assert rank != cond, f"T6: the two lab items are one item: {rank}"
     for item in (rank, cond):
         assert re.search(r"\bone small lab\b", item, re.I) and DATE in item, f"T6: {item}"
-    # CR-26 adds the Reader-only scan: 5 old items, 2 lab items and 1 Reader-only item.
-    assert len(_boxes("x")) == 8, f"T6: 5 old items, 2 lab items and the CR-26 Reader-only item have a tick, not {len(_boxes('x'))}"
+    # CR-26 adds the Reader-only scan, and CR-32 adds the member count of a group:
+    # 5 old items, 2 lab items, 1 Reader-only item and 1 member count item.
+    assert len(_boxes("x")) == 9, f"T6: 9 items have a tick (5 old, 2 lab, 1 Reader-only, 1 member count), not {len(_boxes('x'))}"
 
 
 def test_t6_the_two_lab_items_have_no_open_box() -> None:

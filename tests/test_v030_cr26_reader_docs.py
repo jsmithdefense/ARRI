@@ -1,8 +1,9 @@
 """
-Judge tests for CR-26: the docs for the live scan with only the Reader role.
+Judge tests for the docs of two live tests: the scan with only the Reader role
+(CR-26), and the member count of a group with a service principal (CR-32).
 
-The tests read docs/REFERENCE.md. They do not call Azure or a model.
-The count of 8 validated items (C1) is in test_v030_cr22_texts.py.
+The tests read docs/REFERENCE.md and README.md. They do not call Azure or a
+model. The count of 9 validated items (C1) is in test_v030_cr22_texts.py.
 """
 
 from __future__ import annotations
@@ -94,3 +95,34 @@ def test_c5_limit_about_the_order_in_the_tier_other() -> None:
 def test_c6_the_new_bullets_have_no_guid() -> None:
     for name, bullet in (("C4", _service_bullet()), ("C5", _tier_bullet())):
         assert not GUID.search(bullet), f"C6 ({name} bullet): a GUID is in the text: {bullet}"
+
+
+def _sentences(text: str) -> list[str]:
+    """Return the sentences and the table cells, with no link targets."""
+    flat = " ".join(re.sub(r"\]\([^)]*\)", "]", text).split())
+    return re.split(r"(?<=[.!?:;|])\s+", flat)
+
+
+def test_cr32_the_live_member_count_keeps_its_facts() -> None:
+    done = re.findall(r"(?m)^- \[x\] (.*)$", _validated())
+    hits = [d for d in done if re.search(r"\bmember count\b", d, re.I) and re.search(r"\bservice principal\b", d, re.I)]
+    assert len(hits) == 1, f"CR-32: expected 1 done item about the member count, found {len(hits)}: {done}"
+    item = hits[0]
+    for fact in (r"2026-12-21", r"\bone (test )?group\b", r"\bone user\b", r"\bone service principal\b"):
+        assert re.search(fact, item, re.I), f"CR-32: the item does not have {fact!r}: {item}"
+    # The item also names v1.0 for the list. Thus one sentence must hold v1.0, the count and the number.
+    number = re.compile(r"\bv1\.0\b.*\bcount\b.*\b(gave|gives|is|was|returned|answered) 2\b(?!\.\d)", re.I)
+    assert any(number.search(s) for s in _sentences(item)), f"CR-32: no sentence says that the v1.0 count gave 2: {item}"
+
+
+def test_cr32_no_text_says_that_the_count_comes_from_beta() -> None:
+    bad = []
+    for path in (c22.js.REFERENCE, c22.js.README):
+        for s in _sentences(path.read_text(encoding="utf-8")):
+            about_count = re.search(r"\b(count|counts|number)\b", s, re.I) and re.search(r"\bbeta\b", s, re.I)
+            source = re.search(r"\b(from|comes?|reads?|gets?|uses?|asks?|needs?|requests?)\b", s, re.I)
+            # "ARRI does not use beta" is a true text.
+            denied = re.search(r"\b(not|never|no)\b[^,;]{0,40}\bbeta\b", s, re.I)
+            if about_count and source and not denied:
+                bad.append(f"{path.name}: {s}")
+    assert not bad, f"CR-32: ARRI reads the member count from v1.0, but the docs say beta: {bad}"
