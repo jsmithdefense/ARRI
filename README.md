@@ -36,7 +36,7 @@ For the desktop window, use `pipx install ".[gui]"` instead.
 | `arri logout` | Removes the sign-in. |
 | `arri-mcp` | Starts the MCP server for AI assistants. |
 
-- Sign in with an account that has only the `Reader` role.
+- Use an account with only the `Reader` role.
 - Protect the reports. They have names and IDs.
 - AI summaries are optional: [set a model](docs/REFERENCE.md#ai-model-optional).
 
@@ -52,7 +52,7 @@ In each tier, a wider scope ranks higher. This order is [ARRI's choice](docs/REF
 
 ## Limits
 
-- Not shown: group members, PIM eligible roles, Microsoft Entra roles, app permissions, app owners, last use.
+- ARRI does not show group members, PIM eligible roles, Microsoft Entra roles, app permissions, app owners or last use.
 - The results were checked only in [one small lab](docs/REFERENCE.md#lab-result-2026-12-19), on macOS.
 - This early release is not stable.
 
