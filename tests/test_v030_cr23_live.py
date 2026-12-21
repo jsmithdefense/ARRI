@@ -608,6 +608,7 @@ def test_t8_the_headings_stay() -> None:
     text = re.sub(r"(?ms)^```.*?^```", "", c22.reference())
     heads = [x for x in re.findall(r"(?m)^#+ .*$", text) if LAB not in x]
     # CR-25: the text has a new title, and the License section stays in the README.
+    # CR-31: the section about the access cleanup check is new.
     assert heads == [
         "# ARRI reference",
         "## Install",
@@ -616,6 +617,11 @@ def test_t8_the_headings_stay() -> None:
         "### Summarize with AI",
         "## What ARRI needs access to",
         "## What a scan prints",
+        "## Access cleanup check",
+        "### The five states",
+        "### Two columns to read with the state",
+        "### Access for the check",
+        "### Limits of the check",
         "## AI model (optional)",
         "## MCP server",
         "## How ARRI ranks",

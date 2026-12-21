@@ -17,9 +17,9 @@ How the judge reads the contract (judge choices, for the builder):
   not. The tests do not look at it.
 - E8: an Azure role row that is "still there" with "not known" has the text
   "ARRI could not check if a restore can bring this back."
-- E8: the contract gives a value to an Azure row with "could not confirm". When
-  its note says "The item is gone.", the reason of the exception is true also
-  for that row. The tests do not look at the value of such a row.
+- E8: an Azure row with "could not confirm" has two forms. The assignment is
+  not there ("The item is gone."): no value. Nobody could check the assignment:
+  the value of the account.
 - E8: the note about a restore on a "new" Azure row has no test.
 - F1: the text in parentheses comes after the name of the item. Only the part
   "gone" must have it.
@@ -129,6 +129,46 @@ def test_e8_an_azure_role_that_is_held_another_way_has_no_date() -> None:
     x = b.azure("62", U1, scope=cx.rg("rg-a"))
     row = compare(b, a, FakeLookup(a).set("user", U1, "not_there", restorable=DAY)).azure(x)
     assert (row.state, row.restorable_until) == (cx.HELD, "") and "restore" not in row.note.lower(), f"E8: {row.note!r}"
+
+
+@pytest.mark.parametrize("value, result, reason", [
+    (DAY, "not_there", ""), (cx.NOT_KNOWN, "not_there", ""), ("", "unclear", "HTTP 403"),
+], ids=["date", "deleted_items", "lookup"])
+def test_e8_an_azure_role_that_is_not_there_but_not_confirmed(value, result, reason) -> None:
+    """
+    Two Azure rows are "could not confirm". The first assignment is not there,
+    and only the access is not known: no value. Nobody could check the second
+    assignment: it can still be there, thus it has the value.
+    """
+    b, a = pair()
+    b.user(U1)
+    x = b.azure("61", U1, scope=cx.rg("rg-a"))
+    y = b.azure("62", U1)
+    lookup = FakeLookup(a).set("user", U1, result, reason, value).set("Azure role", y, "unclear", "HTTP 403")
+    r = compare(b, a, lookup)
+    row = r.azure(x)
+    assert row.state == cx.UNSURE and row.note.startswith(cx.ACCESS_UNKNOWN), f"E5: {row.note!r}"
+    assert row.restorable_until == "", "E8: the assignment is not there, thus a restore does not bring it back"
+    for text in (cx.RESTORE, cx.RESTORE_USABLE, cx.RESTORE_UNKNOWN):
+        assert text not in row.note, f"E8: {row.note!r}"
+    row, want = r.azure(y), value or cx.NOT_KNOWN
+    assert (row.state, row.restorable_until) == (cx.UNSURE, want) and not row.note.startswith("The item is gone.")
+    assert row.note.endswith(cx.RESTORE if want == DAY else cx.RESTORE_UNKNOWN), f"E8: {row.note!r}"
+
+
+def test_e8_an_azure_role_of_a_deleted_group_that_is_not_confirmed() -> None:
+    """The first scan did not read the members of the group. Thus the access of the members is not known."""
+    b, a = pair()
+    b.group(G1, complete=False, reason="The group has hidden members.")
+    x = b.azure("61", G1, "Group")
+    b.entra("judge-go", G1, "Group")
+    r = compare(b, a, FakeLookup(a).set("group", G1, "not_there", restorable=DAY))
+    row = r.azure(x)
+    assert row.state == cx.UNSURE and row.note.startswith(cx.ACCESS_UNKNOWN), f"E5: {row.note!r}"
+    assert row.restorable_until == "" and "restore" not in row.note.lower(), f"E8: {row.note!r}"
+    row = r.entra("judge-go")
+    assert row.state == cx.UNSURE and row.note.startswith(cx.ACCESS_UNKNOWN), f"E5: {row.note!r}"
+    assert row.restorable_until == DAY and row.note.endswith(cx.RESTORE), "E8: the exception is only for Azure"
 
 
 def test_e8_an_entra_role_that_is_held_another_way_has_the_date() -> None:
