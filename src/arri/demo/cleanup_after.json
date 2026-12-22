@@ -1,0 +1,204 @@
+{
+  "metadata": {
+    "kind": "arri_cleanup_scan",
+    "scan_format": 1,
+    "scan_id": "cleanup_scan_20261218_153000",
+    "started_at": "2026-12-18T15:30:00+00:00",
+    "finished_at": "2026-12-18T15:31:05+00:00",
+    "arri_version": "0.3.0",
+    "tenant_id": "00000000-0000-0000-0000-000000000099",
+    "account": "demo-owner@example.com",
+    "sample_group": ""
+  },
+  "lists": {
+    "users": {
+      "complete": true,
+      "reason": "",
+      "count": 4
+    },
+    "app_identities": {
+      "complete": true,
+      "reason": "",
+      "count": 2
+    },
+    "entra_role_assignments": {
+      "complete": true,
+      "reason": "",
+      "count": 1
+    },
+    "entra_role_names": {
+      "complete": true,
+      "reason": "",
+      "count": 2
+    },
+    "azure_role_assignments": {
+      "00000000-0000-0000-0000-000000000001": {
+        "complete": true,
+        "reason": "",
+        "count": 4,
+        "name": "demo-sub-prod"
+      },
+      "00000000-0000-0000-0000-000000000002": {
+        "complete": true,
+        "reason": "",
+        "count": 2,
+        "name": "demo-sub-dev"
+      },
+      "00000000-0000-0000-0000-000000000003": {
+        "complete": false,
+        "reason": "HTTP 403 AuthorizationFailed",
+        "count": 0,
+        "name": "demo-sub-test"
+      }
+    },
+    "group_members": {
+      "00000000-0000-0000-0000-000000000031": {
+        "complete": true,
+        "reason": "",
+        "count": 1,
+        "name": "demo-ops-group",
+        "group_found": true
+      }
+    }
+  },
+  "users": [
+    {
+      "id": "00000000-0000-0000-0000-000000000011",
+      "name": "demo-owner",
+      "account": "demo-owner@example.com",
+      "enabled": true
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000013",
+      "name": "demo-developer",
+      "account": "demo-developer@example.com",
+      "enabled": true
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000014",
+      "name": "demo-admin",
+      "account": "demo-admin@example.com",
+      "enabled": true
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000015",
+      "name": "demo-analyst",
+      "account": "demo-analyst@example.com",
+      "enabled": true
+    }
+  ],
+  "app_identities": [
+    {
+      "id": "00000000-0000-0000-0000-000000000021",
+      "name": "demo-build-app",
+      "app_id": "00000000-0000-0000-0000-000000000071",
+      "identity_type": "Application",
+      "enabled": true
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000023",
+      "name": "demo-new-app",
+      "app_id": "00000000-0000-0000-0000-000000000073",
+      "identity_type": "Application",
+      "enabled": true
+    }
+  ],
+  "entra_role_assignments": [
+    {
+      "id": "00000000-0000-0000-0000-000000000051",
+      "principal_id": "00000000-0000-0000-0000-000000000011",
+      "principal_type": "User",
+      "role_id": "00000000-0000-0000-0000-000000000061",
+      "role_name": "Global Administrator",
+      "scope": "/"
+    }
+  ],
+  "azure_role_assignments": [
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000041",
+      "principal_id": "00000000-0000-0000-0000-000000000011",
+      "principal_type": "User",
+      "role_id": "8e3af657-a8ff-443c-a75c-2fe8c4bcb635",
+      "role_name": "Owner",
+      "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+      "scope_type": "subscription",
+      "found_in": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "has_condition": false
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000042",
+      "principal_id": "00000000-0000-0000-0000-000000000012",
+      "principal_type": "User",
+      "role_id": "b24988ac-6180-42a0-ab88-20f7382dd24c",
+      "role_name": "Contributor",
+      "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+      "scope_type": "subscription",
+      "found_in": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "has_condition": false
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000044",
+      "principal_id": "00000000-0000-0000-0000-000000000031",
+      "principal_type": "Group",
+      "role_id": "b24988ac-6180-42a0-ab88-20f7382dd24c",
+      "role_name": "Contributor",
+      "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+      "scope_type": "subscription",
+      "found_in": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "has_condition": false
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000002/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000046",
+      "principal_id": "00000000-0000-0000-0000-000000000014",
+      "principal_type": "User",
+      "role_id": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
+      "role_name": "Reader",
+      "scope": "/subscriptions/00000000-0000-0000-0000-000000000002",
+      "scope_type": "subscription",
+      "found_in": [
+        "00000000-0000-0000-0000-000000000002"
+      ],
+      "has_condition": false
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000002/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000048",
+      "principal_id": "00000000-0000-0000-0000-000000000021",
+      "principal_type": "ServicePrincipal",
+      "role_id": "b24988ac-6180-42a0-ab88-20f7382dd24c",
+      "role_name": "Contributor",
+      "scope": "/subscriptions/00000000-0000-0000-0000-000000000002",
+      "scope_type": "subscription",
+      "found_in": [
+        "00000000-0000-0000-0000-000000000002"
+      ],
+      "has_condition": false
+    },
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000049",
+      "principal_id": "00000000-0000-0000-0000-000000000023",
+      "principal_type": "ServicePrincipal",
+      "role_id": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
+      "role_name": "Reader",
+      "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+      "scope_type": "subscription",
+      "found_in": [
+        "00000000-0000-0000-0000-000000000001"
+      ],
+      "has_condition": false
+    }
+  ],
+  "group_members": [
+    {
+      "group_id": "00000000-0000-0000-0000-000000000031",
+      "member_id": "00000000-0000-0000-0000-000000000013",
+      "member_type": "User",
+      "name": "demo-developer"
+    }
+  ]
+}
