@@ -6,10 +6,9 @@ The tests call run_cleanup_scan on a fake Microsoft Graph and a fake Azure
 client. No test calls Azure or Microsoft Graph.
 
 How the judge reads the contract (judge choices, for the builder):
-- B7: an ID with the type "Unknown" after a 404 can have a group_members entry
-  or no entry. The tests do not look at it.
-- B8: the value of group_found has no test for a ForeignGroup and for a group
-  that ARRI could not read.
+- B8: the name of a group that ARRI could not read has no test.
+- B8, B13: group_found is false for a ForeignGroup and for a group that ARRI
+  could not read (the lead confirmed this).
 - B10: the number of rows is the number after C7 (a row once for each key).
   A row that comes two times does not hide a missing member.
 - B5: a sign-in that ends is not an error of one subscription (A4). The error
@@ -150,11 +149,13 @@ def test_d2_to_d5_the_document(net) -> None:
     meta = doc["metadata"]
     assert set(meta) == {
         "kind", "scan_format", "scan_id", "started_at", "finished_at", "arri_version", "tenant_id", "account",
+        "sample_group",
     }
     from arri import __version__
 
     assert (meta["kind"], meta["scan_format"], meta["arri_version"]) == ("arri_cleanup_scan", 1, __version__)
     assert (meta["tenant_id"], meta["account"]) == (cx.TENANT, "judge-user")
+    assert meta["sample_group"] == "", "B13: a living group holds a role"
     times = [datetime.fromisoformat(meta[k]) for k in ("started_at", "finished_at")]
     assert all(meta[k].endswith("+00:00") for k in ("started_at", "finished_at")), meta
     assert before - timedelta(seconds=2) <= times[0] <= times[1] <= datetime.now().astimezone() + timedelta(seconds=2)
@@ -209,21 +210,23 @@ def test_b_d_the_scan_of_random_tenants(monkeypatch) -> None:
 
         lists = json.loads(json.dumps(doc["lists"]))
         groups = lists.pop("group_members")
-        # The judge has no rule for an ID with the type Unknown (see above).
-        groups = {k: v for k, v in groups.items() if v["group_found"] or not v["complete"]}
         for v in groups.values():
-            if v["reason"] == cx.FOREIGN:
-                v.update(name="", group_found=False)
+            if not v["group_found"]:
+                v.update(name="")
         return {
+            "sample": doc["metadata"]["sample_group"],
             "lists": lists, "groups": groups, "users": rows("users", "id"), "apps": rows("app_identities", "id"),
             "entra": rows("entra_role_assignments", "id"), "azure": rows("azure_role_assignments", "id"),
             "members": rows("group_members", "group_id", "member_id"),
         }
 
+    samples = 0
     for seed in range(60):
         rng = random.Random(f"judge-scan-{seed}")
         t = model.cleanup(rng, model.build(rng))
         t.hidden = {g for g in t.groups if rng.random() < 0.15}
+        if seed % 6 == 0:
+            t.assignments = [a for a in t.assignments if a.principal not in t.groups]
         live = model.Live(t)
         with monkeypatch.context() as mp:
             cx.install_wire(mp, live.wire)
@@ -231,6 +234,8 @@ def test_b_d_the_scan_of_random_tenants(monkeypatch) -> None:
         got, want = shape(doc), shape(model.document(t, cx.FIRST_ID))
         for part in want:
             assert got[part] == want[part], f"seed {seed}: {part}"
+        samples += bool(want["sample"])
+    assert samples > 5, "judge: no case for B13"
 
 
 def test_d5_a_member_type_that_arri_does_not_know(net) -> None:
@@ -414,6 +419,32 @@ def test_b7_the_type_comes_from_the_lists_and_the_group_read(net, kind) -> None:
     assert (types[U2], types[APP1], types[G1], types[unknown]) == ("User", "ServicePrincipal", "Group", "Unknown")
     assert net.group(doc)["complete"] and net.group(doc)["count"] == 2, "B8: the group of an assignment without a type"
     assert unknown in " ".join(net.wire.paths()), "B7: ARRI must ask for the group first"
+    entries = doc["lists"]["group_members"]
+    assert set(entries) == {G1, unknown}, "B7: an entry for each ID that ARRI reads as a group, and for no other ID"
+
+
+@pytest.mark.parametrize("kind", ["Entra role", "Azure role"])
+def test_m1_b7_a_404_gives_an_entry(net, kind) -> None:
+    """M1: Microsoft can give 404 for a group that is there. Without the entry, nobody sees the doubt."""
+    who = pid("6f")
+    net.t.add(kind, who, cx.E_ADMIN if kind == "Entra role" else cx.READER, "/" if kind == "Entra role" else cx.sub(S1),
+              pid("93"), ptype=None)
+    doc = net.scan()
+    assert _types(doc)[who] == "Unknown"
+    entry = net.group(doc, who)
+    assert (entry["group_found"], entry["complete"], entry["count"], entry["reason"]) == (False, True, 0, "")
+
+
+@pytest.mark.parametrize("path", ["/v1.0/users", "/v1.0/servicePrincipals"])
+def test_m2_b7_a_person_that_the_lists_do_not_show(net, path) -> None:
+    """M2: after a failed list, ARRI reads the ID of a living person as a group. This gives 404."""
+    who = U1 if path == "/v1.0/users" else APP1
+    net.t.add("Entra role", APP1, cx.E_READER, "/", pid("93"))
+    net.wire.on(path, cx.fail(403, "Authorization_RequestDenied"))
+    doc = net.scan()
+    assert {r["principal_type"] for r in doc["entra_role_assignments"] if r["principal_id"] == who} == {"Unknown"}
+    entry = net.group(doc, who)
+    assert (entry["group_found"], entry["complete"]) == (False, True)
 
 
 @pytest.mark.parametrize("kind", ["Entra role", "Azure role"])
@@ -591,3 +622,96 @@ def test_c5_c6_no_message_and_no_token_in_the_document(net) -> None:
     text = json.dumps(net.scan())
     for part in (cx.MARK, cx.SECRET_ID, cx.TOKEN_PART, "Bearer"):
         assert part not in text, f"C5, C6: {part!r} is in the document"
+
+
+# ===========================================================================
+# B13. One group as a control (N1)
+# ===========================================================================
+
+GROUPS = "/v1.0/groups"
+
+
+def _no_group_role(net, case: str = "no_group") -> None:
+    """No living group holds a role. The tenant has two groups, thus Microsoft gives a next page."""
+    net.t.groups[G2] = "judge-other-group"
+    net.t.assignments = [a for a in net.t.assignments if a.principal != G1]
+    net.t.add("Azure role", U1, cx.OWNER, cx.sub(S1), pid("88"))
+    if case == "old_group":
+        net.t.add("Azure role", pid("3e"), cx.READER, cx.sub(S1), pid("89"), ptype="Group")
+    if case == "old_holder":
+        net.t.add("Entra role", pid("3e"), cx.E_READER, "/", pid("89"))
+
+
+@pytest.mark.parametrize("case", ["no_group", "old_group", "old_holder"])
+def test_n1_b13_the_request(net, case) -> None:
+    _no_group_role(net, case)
+    doc = net.scan()
+    sent = net.wire.to(GROUPS)
+    assert len(sent) == 1, f"B13: {len(sent)} requests"
+    assert sent[0].query == {"$select": "id", "$top": "1"}, f"B13: {sent[0].query}"
+    assert "consistencylevel" not in sent[0].headers
+    assert doc["metadata"]["sample_group"] == G1
+    # It is no list, and ARRI does not read this group.
+    assert set(doc["lists"]["group_members"]) == (set() if case == "no_group" else {pid("3e")})
+    assert set(doc["lists"]) == {
+        "users", "app_identities", "entra_role_assignments", "entra_role_names", "azure_role_assignments", "group_members",
+    }
+    assert not doc["group_members"] and not [p for p in net.wire.paths() if p.startswith(f"{GROUPS}/{G1}")]
+
+
+@pytest.mark.parametrize("hidden", [False, True], ids=["readable", "hidden"])
+def test_n1_b13_no_request_when_a_group_was_found(net, hidden) -> None:
+    """Also with an old deleted group, and with a living group whose members are hidden."""
+    net.t.add("Azure role", pid("3e"), cx.READER, cx.sub(S1), pid("89"), ptype="Group")
+    net.t.hidden = {G1} if hidden else set()
+    doc = net.scan()
+    assert not net.wire.to(GROUPS) and doc["metadata"]["sample_group"] == ""
+
+
+@pytest.mark.parametrize("case", ["403", "503", "unreadable", "foreign"])
+def test_n1_b13_only_a_group_that_was_found_stops_the_request(net, case) -> None:
+    """A group read that failed is no proof that this account can see groups. A foreign group is no proof also."""
+    if case == "foreign":
+        _no_group_role(net)
+        net.t.add("Azure role", pid("39"), cx.READER, cx.sub(S1), pid("89"), ptype="ForeignGroup")
+    else:
+        net.t.groups = {G2: "judge-other-group", **net.t.groups}
+        answer = cx.text("<html>judge</html>") if case == "unreadable" else cx.fail(int(case), "judgeError")
+        net.wire.on(f"{GROUPS}/{G1}", answer)
+    doc = net.scan()
+    entry = net.group(doc, pid("39") if case == "foreign" else G1)
+    assert (entry["complete"], entry["group_found"]) == (False, False), entry
+    assert len(net.wire.to(GROUPS)) == 1, "B13: no request for the control"
+    assert doc["metadata"]["sample_group"] == (G1 if case == "foreign" else G2)
+
+
+@pytest.mark.parametrize("answer", [
+    cx.fail(403, "Authorization_RequestDenied"), cx.fail(404, "Request_ResourceNotFound"), cx.fail(503, "judgeBusy"),
+    cx.TIMEOUT, cx.REFUSED, cx.CUT_BODY, cx.text("<html>judge</html>"), cx.ok([]), cx.ok({}), cx.ok({"value": None}),
+    cx.ok({"value": {"id": G1}}), cx.page([]), cx.page([None]), cx.page([{}]), cx.page([{"id": None}]), cx.page([{"id": ""}]),
+    cx.page([{"id": 31}]),
+], ids=["403", "404", "503", "timeout", "refused", "cut", "html", "list", "empty", "null", "object", "no_group", "null_row",
+        "no_id", "null_id", "empty_id", "number_id"])
+def test_n1_b13_no_usable_answer(net, answer) -> None:
+    """The scan continues, and this is no problem of a list."""
+    _no_group_role(net)
+    net.wire.on(GROUPS, answer)
+    doc = net.scan()
+    assert doc["metadata"]["sample_group"] == ""
+    lists = dict(doc["lists"])
+    status = [*lists.pop("azure_role_assignments").values(), *lists.pop("group_members").values(), *lists.values()]
+    assert status and all(x["complete"] for x in status), f"B13: {doc['lists']}"
+    assert cx.MARK not in json.dumps(doc), "C5"
+
+
+def test_n1_b13_a_next_page_gets_no_request(net) -> None:
+    """Also when the first page is empty: "no group" is a correct answer then."""
+    _no_group_role(net)
+    net.wire.on(GROUPS, cx.page([], f"{cx.GRAPH}{GROUPS}?$select=id&$top=1&$skiptoken=1"))
+    assert net.scan()["metadata"]["sample_group"] == "" and len(net.wire.to(GROUPS)) == 1
+
+
+def test_n1_b13_c4_the_request_gets_new_tries(net) -> None:
+    _no_group_role(net)
+    net.wire.on(GROUPS, cx.fail(503, "judgeBusy"), cx.page([{"id": G2}]))
+    assert net.scan()["metadata"]["sample_group"] == G2 and len(net.wire.to(GROUPS)) == 2

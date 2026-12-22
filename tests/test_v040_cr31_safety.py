@@ -44,7 +44,7 @@ ALLOWED = [
         r"/v1\.0/(users|servicePrincipals)(/[^/]+)?",
         r"/v1\.0/roleManagement/directory/roleAssignments(/[^/]+)?",
         r"/v1\.0/roleManagement/directory/roleDefinitions",
-        r"/v1\.0/groups/[^/]+(/transitiveMembers(/\$count)?)?",
+        r"/v1\.0/groups(/[^/]+(/transitiveMembers(/\$count)?)?)?",
         r"/v1\.0/directory/deletedItems/[^/]+",
     )
 ]

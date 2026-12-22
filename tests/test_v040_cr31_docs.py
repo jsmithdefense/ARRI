@@ -126,6 +126,10 @@ LIMITS = {
     "a deleted subscription": (r"deleted subscription|subscription (that is|was) deleted", r"management group"),
     "a deleted nested group": (r"nested group", r"restor"),
     "a new assignment": (r"\bnew\b", r"leaves? out", r"does not show|not show"),
+    "an app made again": (r"application ID", r"made again|created again|again", r"same app"),
+    "a new group": (r"new group", r"could not confirm", r"again"),
+    "a role that moved": (r"different management group", r"moved|moves", r"could not confirm"),
+    "a group in a different tenant": (r"group in a different tenant|different tenant", r"members", r"does not read|not read"),
 }
 
 

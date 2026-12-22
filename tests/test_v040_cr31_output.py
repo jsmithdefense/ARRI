@@ -271,8 +271,8 @@ def test_f3_f9_the_output_of_a_scan(monkeypatch, tmp_path, capsys) -> None:
 # F8, F9, F10. Safe text
 # ===========================================================================
 
-ODD = "judge\x1b[31mred\nline\ttab\x07\x7f\x9b2J"
-SAFE = "judge?[31mred?line?tab???2J"
+ODD = "judge\x1b[31mred\nline\ttab\x07\x7f\x9b2J" + "".join(map(chr, cx.ODD_CHARS)) + "z"
+SAFE = "judge?[31mred?line?tab???2J" + "?" * len(cx.ODD_CHARS) + "z"
 
 
 def test_f8_no_control_character_in_the_terminal(monkeypatch, tmp_path, capsys) -> None:
@@ -287,13 +287,44 @@ def test_f8_no_control_character_in_the_terminal(monkeypatch, tmp_path, capsys) 
 
     run = model.check(monkeypatch, tmp_path, capsys, first, now, before=before, change=_s3_fails)
     assert run.code == 0
-    bad = {c for c in run.all if unicodedata.category(c) == "Cc" and c != "\n"}
+    bad = {c for c in run.all if c != "\n" and (unicodedata.category(c) == "Cc" or ord(c) in cx.ODD_CHARS)}
     assert not bad, f"F8: control characters in the terminal: {bad}"
     text = flat(run.out)
     for part in (SAFE + "11", SAFE + "-group", SAFE + "-sub"):
         assert part in text, f"F8: {part!r} is not in the output"
-    names = {r["name"] for r in run.rows()}
-    assert ODD + "11" in names, "F9: the files keep the real values"
+    assert SAFE + "11" in {r["name"] for r in run.rows()}, "F8: the CSV file has the same safe text"
+    assert ODD + "12" in {u["name"] for u in run.scans()[0]["users"]}, "F9: the scan file keeps the real value"
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "cp1252"])
+@pytest.mark.parametrize("command", ["check", "scan"])
+def test_m9_f8_a_terminal_that_cannot_show_a_character(monkeypatch, tmp_path, capsys, command, encoding) -> None:
+    """M9: print() stops with an error then. The name shows with "?", and the files keep it."""
+    first, now = model.story()
+    real, shown = "judge-\u4e2d\u6587-", "judge-??-"
+    for t in (first, now):
+        t.groups[cx.G1] = real + "group"
+        t.users.update({u: real + u[-2:] for u in t.users})
+    subs = tuple((s, real + s[-2:]) for s, _ in model.SUBS)
+
+    def before(doc):
+        for s, name in subs:
+            doc["lists"]["azure_role_assignments"][s]["name"] = name
+
+    if command == "check":
+        run = model.check(monkeypatch, tmp_path, capsys, first, now, before=before, change=_s3_fails, encoding=encoding)
+    else:
+        live = model.Live(first)
+        _s3_fails(live)
+        run = cx.run_cli(monkeypatch, tmp_path, capsys, ["cleanup", "scan"], wire=live.wire, azure=live.azure, subs=subs,
+                         encoding=encoding)
+    assert run.code == 0 and run.err == "", f"F8: {run.code} {run.err!r}"
+    text = flat(run.out)
+    assert text.endswith(cx.PROTECT) and shown + "03" in text, f"F8: {text[-400:]}"
+    assert real + "12" in {u["name"] for u in run.scans()[0]["users"]}
+    if command == "check":
+        assert shown + "group" in text and shown + "11" in text
+        assert real + "11" in {r["name"] for r in run.rows()}, "F8: the CSV file is UTF-8, thus it keeps the name"
 
 
 def test_f9_the_tenant_id_does_not_show(monkeypatch, tmp_path, capsys) -> None:
@@ -331,3 +362,26 @@ def test_f10_the_words_in_the_code() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
                 assert not WORDS.search(node.value), f"F10: {name}.py line {node.lineno}: {node.value!r}"
+
+
+# ===========================================================================
+# B13. The control group never shows
+# ===========================================================================
+
+
+@pytest.mark.parametrize("answer", ["group", "403"])
+def test_n1_b13_the_control_is_not_in_the_output(monkeypatch, tmp_path, capsys, answer) -> None:
+    first, now = model.story()
+    for t in (first, now):
+        t.assignments = [a for a in t.assignments if a.principal not in t.groups]
+
+    def change(live) -> None:
+        if answer == "403":
+            live.wire.on("/v1.0/groups", cx.fail(403, "judgeNoGroups"))
+
+    run = model.check(monkeypatch, tmp_path, capsys, first, now, change=change)
+    assert run.code == 0, run.err
+    sample = run.scans()[0]["metadata"]["sample_group"]
+    assert sample == (cx.A_GROUP if answer == "group" else "")
+    text = run.all + run.csv_path().read_text(encoding="utf-8-sig")
+    assert cx.A_GROUP not in text and "judgeNoGroups" not in text and "sample" not in text.lower(), "B13"

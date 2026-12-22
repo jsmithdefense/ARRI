@@ -13,6 +13,11 @@ How the judge reads the contract (judge choices, for the builder):
 - A4: the text of a sign-in error is the text of v0.3.0. It can have a message
   of the sign-in library.
 - A4: a file that ARRI cannot write is an error with one line.
+- M8: `arri` gives a traceback for some errors of the network during the
+  sign-in. M8 asks for the same result as `arri`, and A4 for one line and no
+  traceback. Until the lead decides, the two results are correct here.
+- M8: an error of the network during a scan or a lookup can also be a list or
+  an item that ARRI could not read.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -116,11 +122,7 @@ def test_a2_the_check_command(monkeypatch, tmp_path, capsys) -> None:
     assert after["lists"] == now["lists"], "A2: the same lists, with the subscriptions of the first scan"
     rows = [r for r in run.rows() if r["item"] != "list"]
     want = model.expected(*model.story())
-    ident = {
-        "group member": lambda r: (r["item"], r["group_id"], r["principal_id"]),
-        "user": lambda r: (r["item"], r["principal_id"]), "app identity": lambda r: (r["item"], r["principal_id"]),
-    }
-    got = {ident.get(r["item"], lambda x: (x["item"], x["assignment_id"]))(r): r["state"] for r in rows}
+    got = {model.row_id(SimpleNamespace(**r)): r["state"] for r in rows}
     assert got == want and len(rows) == len(want)
     assert {r["first_scan"] for r in rows} == {cx.FIRST_ID}
     assert {r["second_scan"] for r in rows} == {after["metadata"]["scan_id"]}
@@ -334,7 +336,82 @@ def test_a4_a_file_that_arri_cannot_write(monkeypatch, tmp_path, capsys, command
     cx.new_modules()
     cx.set_everywhere(monkeypatch, "private_opener", full)
     run = (scan if command == "scan" else check)(monkeypatch, tmp_path, capsys)
-    assert run.code == 1 and run.error_line() and not run.files()
+    assert run.code == 1 and WRITE_ERROR in run.error_line() and not run.files()
+
+
+# ===========================================================================
+# M8. An error of the network is not an error of a file (A4)
+# ===========================================================================
+
+WRITE_ERROR = "ARRI could not write a file"
+
+
+def _network_errors() -> dict:
+    """requests gives an OSError. The Azure library gives an AzureError."""
+    import requests
+    from azure.core.exceptions import ServiceRequestError
+
+    return {
+        "requests": requests.exceptions.ConnectionError("judge: no network"),
+        "socket": ConnectionResetError(54, "judge: no network"),
+        "timeout": TimeoutError("judge: no network"),
+        "library": ServiceRequestError("judge: no network"),
+        **_sign_in_errors(),
+    }
+
+
+NETWORK = pytest.mark.parametrize("kind", ["requests", "socket", "timeout", "library"])
+ERRORS = pytest.mark.parametrize("kind", ["requests", "socket", "timeout", "library", "SignInError", "Library"])
+
+
+def _result(run, *args, **kwargs) -> tuple:
+    """The exit code and the error text, or the type of the error that gives a traceback."""
+    try:
+        got = run(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001  (a traceback for the user)
+        return ("traceback", type(exc).__name__)
+    assert WRITE_ERROR not in got.all, f"M8: {got.err!r}"
+    lines = [x for x in got.err.splitlines() if x.startswith("Error: ")]
+    return (got.code, lines)
+
+
+@ERRORS
+@pytest.mark.parametrize("where", ["sign_in", "subs"])
+@pytest.mark.parametrize("command", ["scan", "check"])
+def test_m8_a4_the_same_result_as_the_command_arri(monkeypatch, tmp_path, capsys, command, where, kind) -> None:
+    if (command, where) == ("check", "subs"):
+        where = "sign_in"  # A2: check does not ask for the list of the subscriptions.
+    kwargs = {where: _network_errors()[kind]}
+    plain = _result(cx.run_cli, monkeypatch, tmp_path / "plain", capsys, [], **kwargs)
+    got = _result(scan if command == "scan" else check, monkeypatch, tmp_path / "x", capsys, **kwargs)
+    assert got[0] != 0, "M8: an error of the sign-in, and the exit code is 0"
+    if plain[0] == "traceback":
+        assert got == plain or (got[0] == 1 and len(got[1]) == 1), f"M8, A4: {got}"
+    else:
+        assert got == plain, f"M8: {got}, and `arri` gives {plain}"
+
+
+@NETWORK
+@pytest.mark.parametrize("where", ["scan", "check", "lookup"])
+def test_m8_a4_an_error_of_the_network_later(monkeypatch, tmp_path, capsys, where, kind) -> None:
+    """The sign-in library asks for a new token during a scan or a lookup."""
+    cred = cx.Credential(fail_after=1, error=_network_errors()[kind])
+
+    def later(live) -> None:
+        cred.fail_after = None
+
+        def stop(req) -> None:
+            if LOOKUP.match(req.path):
+                cred.fail_after = 0
+
+        live.wire.hook = stop
+
+    if where == "scan":
+        got = _result(scan, monkeypatch, tmp_path, capsys, credential=cred)
+    else:
+        got = _result(check, monkeypatch, tmp_path, capsys, credential=cred, change=later if where == "lookup" else None)
+    assert got[0] in ("traceback", 0, 1), got
+    assert len(cred.token_requests) > 1, "judge: no request for a new token"
 
 
 def test_a4_no_file_of_an_other_folder_changes(monkeypatch, tmp_path, capsys) -> None:

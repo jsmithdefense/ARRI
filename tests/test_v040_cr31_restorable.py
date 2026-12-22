@@ -309,6 +309,42 @@ def test_e8_e9_a_deleted_group_whose_assignment_stays() -> None:
 
 
 # ===========================================================================
+# E8, E11 with version 5 (M3, M5)
+# ===========================================================================
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["second", "both"])
+def test_m3_e8_a_group_lookup_says_nothing_about_a_person(both) -> None:
+    """The users list and the group read of a living user fail. A group with this ID is not there."""
+    b, a = pair()
+    for scan in (b, a):
+        failed = both or scan is a
+        if failed:
+            scan.broke("users")
+            scan.group(U1, found=False)
+        else:
+            scan.user(U1)
+        stay = scan.azure("71", U1, "Unknown" if failed else "User")
+    row = compare(b, a, FakeLookup(a).set("group", U1, "not_there", restorable=DAY)).azure(stay)
+    assert row.state == cx.STILL and row.restorable_until != DAY, f"E8: {row.restorable_until!r}"
+    assert cx.RESTORE_USABLE not in row.note and cx.PRINCIPAL_GONE not in row.note, row.note
+
+
+def test_m5_e11_the_notes_of_an_app_that_was_made_again() -> None:
+    """E11: E5, the text about the app, E7, E8."""
+    b, a = pair()
+    b.app(APP1, app_id=pid("ca")), a.app(cx.APP2, app_id=pid("ca"))
+    b.entra("judge-gone", APP1, "ServicePrincipal")
+    b.entra("judge-held", APP1, "ServicePrincipal", cx.E_READER)
+    a.entra("judge-new", cx.APP2, "ServicePrincipal", cx.E_READER)
+    r = compare(b, a, FakeLookup(a).set("app identity", APP1, "not_there", restorable=DAY))
+    assert col(r.app(APP1)) == (cx.GONE, DAY, f"{cx.APP_AGAIN} {cx.RESTORE}")
+    assert col(r.entra("judge-gone")) == (cx.GONE, DAY, f"{cx.APP_AGAIN} {cx.PIM} {cx.RESTORE}")
+    held = r.entra("judge-held")
+    assert held.state == cx.HELD and held.note.endswith(f"{cx.APP_AGAIN} {cx.RESTORE}"), f"E11: {held.note!r}"
+
+
+# ===========================================================================
 # F1, F2. The terminal
 # ===========================================================================
 

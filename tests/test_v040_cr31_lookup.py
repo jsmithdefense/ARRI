@@ -239,15 +239,52 @@ def _azure_row(scope: str = "", found_in=(S1,)) -> dict:
     return scan.doc()["azure_role_assignments"][0]
 
 
+def _answer(row: dict, **change) -> SimpleNamespace:
+    """The answer of Azure for the assignment of the row. The case of an ID does not count. change: other values."""
+    role = f"{cx.sub(S1)}/providers/Microsoft.Authorization/roleDefinitions/{row['role_id'].upper()}"
+    return SimpleNamespace(
+        **{"id": row["id"].upper(), "principal_id": row["principal_id"].upper(), "role_definition_id": role, **change}
+    )
+
+
 @pytest.mark.parametrize("scope, found", [("", (S1,)), (cx.rg("rg", S2), (S2,)), (cx.mg(), (S1, S2)), ("/", (S2,))])
 def test_e4_azure_found(desk, scope, found) -> None:
     row = _azure_row(scope, found)
-    desk.azure.get[row["id"].lower()] = SimpleNamespace(id=row["id"].upper())
+    desk.azure.get[row["id"].lower()] = _answer(row)
     got = desk.look("Azure role", row)
     assert got.result == "found" and got.checked_at
     assert desk.azure.gets() == [row["id"]], "E4: the ID goes out as given"
     assert {s for s, *_ in desk.azure.calls} <= set(found), f"E4: the client is for {desk.azure.calls}"
     assert not desk.wire.requests
+
+
+def test_e4_azure_found_with_a_role_id_without_a_subscription(desk) -> None:
+    row = _azure_row(cx.mg(), (S1, S2))
+    role = f"/providers/Microsoft.Authorization/roleDefinitions/{row['role_id']}"
+    desk.azure.get[row["id"].lower()] = _answer(row, role_definition_id=role)
+    assert desk.look("Azure role", row).result == "found"
+
+
+OTHER_ROLE = f"{cx.sub(S1)}/providers/Microsoft.Authorization/roleDefinitions/{cx.AZURE_ROLES[cx.READER]}"
+
+
+@pytest.mark.parametrize("change", [{"principal_id": U2}, {"role_definition_id": OTHER_ROLE}], ids=["principal", "role"])
+def test_m7_e4_azure_the_id_was_used_again(desk, change) -> None:
+    """M7: the ID is there, and the assignment of the first scan is not."""
+    row = _azure_row()
+    desk.azure.get[row["id"].lower()] = _answer(row, **change)
+    got = desk.look("Azure role", row)
+    assert (got.result, got.restorable_until) == ("not_there", "") and got.checked_at
+
+
+@pytest.mark.parametrize("value", [None, ""])
+@pytest.mark.parametrize("part", ["principal_id", "role_definition_id"])
+def test_m7_e4_azure_an_answer_without_a_principal_or_a_role(desk, part, value) -> None:
+    """FALSE GONE: ARRI cannot tell if this is the same assignment."""
+    row = _azure_row()
+    desk.azure.get[row["id"].lower()] = _answer(row, **{part: value})
+    got = desk.look("Azure role", row)
+    assert got.result == "unclear" and got.reason
 
 
 def test_e4_azure_not_there(desk) -> None:
@@ -293,13 +330,14 @@ def test_e4_azure_each_other_error_is_unclear(desk, make, reason) -> None:
     assert got.reason == reason, f"B5, C5: {got.reason!r}"
 
 
-@pytest.mark.parametrize("answer", [
-    None, SimpleNamespace(), SimpleNamespace(id=None), SimpleNamespace(id=cx.assignment_id(cx.sub(S1), pid("99"))),
-], ids=["none", "no_id", "null", "other"])
+@pytest.mark.parametrize("answer", ["none", "empty", "no_id", "other_id"])
 def test_e4_azure_an_answer_without_the_same_id(desk, answer) -> None:
     """FALSE GONE: the SDK gives None for an empty answer (HTTP 204)."""
     row = _azure_row()
-    desk.azure.get[row["id"].lower()] = answer
+    desk.azure.get[row["id"].lower()] = {
+        "none": None, "empty": SimpleNamespace(), "no_id": _answer(row, id=None),
+        "other_id": _answer(row, id=cx.assignment_id(cx.sub(S1), pid("99"))),
+    }[answer]
     got = desk.look("Azure role", row)
     assert got.result == "unclear" and got.reason
 
@@ -319,8 +357,9 @@ def test_h_the_default_client(monkeypatch, desk) -> None:
 
 
 @pytest.mark.parametrize("code, error, want", [
-    (200, None, "found"), (404, "RoleAssignmentNotFound", "not_there"), (404, "ResourceGroupNotFound", "unclear"),
-    (404, None, "unclear"), (403, "AuthorizationFailed", "unclear"), (204, None, "unclear"),
+    (200, None, "found"), (200, "other principal", "not_there"), (200, "no properties", "unclear"),
+    (404, "RoleAssignmentNotFound", "not_there"), (404, "ResourceGroupNotFound", "unclear"), (404, None, "unclear"),
+    (403, "AuthorizationFailed", "unclear"), (204, None, "unclear"),
 ])
 def test_e4_azure_with_the_real_client_class(monkeypatch, code, error, want) -> None:
     """The error code comes from the JSON of Azure, through the real SDK."""
@@ -337,10 +376,13 @@ def test_e4_azure_with_the_real_client_class(monkeypatch, code, error, want) -> 
     class Adapter(requests.adapters.BaseAdapter):
         def send(self, request, **kwargs):
             sent.append((request.method, request.url))
-            if error:
-                body = json.dumps({"error": {"code": error, "message": cx.MESSAGE}}).encode()
+            role = f"{cx.sub(S1)}/providers/Microsoft.Authorization/roleDefinitions/{row['role_id']}"
+            values = {"principalId": U2 if error == "other principal" else row["principal_id"], "roleDefinitionId": role}
+            if code == 200:
+                properties = {} if error == "no properties" else values
+                body = json.dumps({"id": row["id"], "name": "x", "properties": properties}).encode()
             else:
-                body = json.dumps({"id": row["id"], "name": "x", "properties": {}}).encode() if code == 200 else b""
+                body = json.dumps({"error": {"code": error, "message": cx.MESSAGE}}).encode() if error else b""
             out = requests.Response()
             out.status_code, out.request, out.url = code, request, request.url
             out.headers.update({"Content-Type": "application/json"})

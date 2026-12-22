@@ -8,8 +8,9 @@ How the judge reads the contract (judge choices, for the builder):
   exact name of the contract is only for a subscription.
 - F5: entra_role_names is a list too. Its row has the state "could not
   confirm", as each "list" row.
-- F8: only the seven characters of the contract at the start get a "'". A
-  control character inside a value stays in the CSV file.
+- F8: only the six characters of the contract at the start get a "'". A
+  character that shows as "?" and that is at the start gets no "'", but a tab
+  and a carriage return get it.
 """
 
 from __future__ import annotations
@@ -221,15 +222,53 @@ def test_f8_a_value_that_a_spreadsheet_can_run(folder, start) -> None:
     for r in rows:
         for column, text in r.items():
             assert text[:1] not in ("=", "+", "-", "@", "\t", "\r"), f"F8: {column} = {text!r}"
+    # Version 5: the "'" comes first, and then a tab shows as "?".
+    want = "'" + cx.safe(value)
     user = [r for r in rows if r["item"] == "user" and r["principal_id"] == U1][0]
-    assert user["name"] == "'" + value and user["account"] == "'" + value + "@judge.invalid"
+    assert user["name"] == want and user["account"] == want + "@judge.invalid"
     member = [r for r in rows if r["item"] == "group member" and r["group_id"] == G1][0]
-    assert (member["name"], member["group"]) == ("'" + value, "'" + value)
-    assert [r["assignment_id"] for r in rows if r["item"] == "Entra role" and r["principal_id"] == U1] == ["'" + start + "judge"]
+    assert (member["name"], member["group"]) == (want, want)
+    ids = [r["assignment_id"] for r in rows if r["item"] == "Entra role" and r["principal_id"] == U1]
+    assert ids == ["'" + cx.safe(start) + "judge"]
+
+
+SHOW_AS_MARK = [0, 7, 0x0A, 0x1B, 0x1F, 0x7F, 0x80, 0x85, 0x9F, *cx.ODD_CHARS]
+
+
+def test_m9_f8_a_character_that_shows_as_a_question_mark(folder) -> None:
+    """M9: a control character, a line separator or a change of the direction makes a different picture of the row."""
+    ids = [pid(f"{0x40 + i:02x}") for i in range(len(SHOW_AS_MARK))]
+    b, a = cx.pair(lambda s: [s.user(u, f"{chr(c)}judge{chr(c)}x") for u, c in zip(ids, SHOW_AS_MARK)])
+    got = {r["principal_id"]: r["name"] for r in cx.read_csv(_write(b, a)) if r["item"] == "user"}
+    bad = [(f"U+{c:04X}", got[u]) for u, c in zip(ids, SHOW_AS_MARK) if got[u] != "?judge?x"]
+    assert not bad, f"F8: {bad}"
+
+
+def test_m9_f8_each_column_of_each_row(folder) -> None:
+    """M9: also the names of the groups and of the subscriptions, the scopes, the notes and the rows of the lists."""
+    odd = "judge\x1b[2J\n\u202ex"
+
+    def both(s):
+        s.user(U1, odd)
+        s.group(G1, odd, [(U1, "User", odd)])
+        s.azure("61", G1, "Group", scope=cx.rg(odd))
+        s.entra(odd, U1, scope="/" + odd)
+        s.subs[S1] = odd
+
+    b, a = cx.pair(both)
+    b.azure("62", U1, scope=cx.rg(odd))
+    a.broke(S2, odd)
+    rows = cx.read_csv(_write(b, a))
+    text = "".join(value for r in rows for value in r.values())
+    assert cx.safe(text) == text, f"F8: {sorted({hex(ord(c)) for c in text if cx.safe(c) != c})}"
+    assert sum(cx.safe(odd) in "".join(r.values()) for r in rows) >= 6, "judge: a weak case"
 
 
 def test_f8_other_values_do_not_change(folder) -> None:
-    names = ["judge = one", 'judge "two", three', "judge\nline", " =judge", "\u00e4\u4e2d-judge", "'judge"]
+    names = [
+        "judge = one", 'judge "two", three', " =judge", "\u00e4\u4e2d-judge", "'judge", "judge\u00a0\u2027\u202f\u2065",
+        "\U0001f600 judge",
+    ]
     ids = [pid(f"4{i}") for i in range(len(names))]
     b, a = cx.pair(lambda s: [s.user(u, n) for u, n in zip(ids, names)])
     path = _write(b, a)

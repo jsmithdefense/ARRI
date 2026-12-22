@@ -1,6 +1,6 @@
 """
 Shared helpers for the CR-31 judge tests (the access cleanup check). This
-file is not a test. The contract is version 4 of the CR-31 cleanup contract.
+file is not a test. The contract is version 7 of the CR-31 cleanup contract.
 
 - the exact texts of the contract.
 - Scan, pair(): a builder for scan documents (sections D2 to D5).
@@ -119,6 +119,12 @@ RESTORE_USABLE = "A restore of the deleted account or group can make this access
 RESTORE_UNKNOWN = "ARRI could not check if a restore can bring this back."
 PRINCIPAL_GONE = "The principal is gone, and this assignment stays."
 NOT_KNOWN = "not known"
+APP_AGAIN = "This app was deleted and made again with the same application ID."
+# E5: the reasons that version 5 added.
+NEW_HOLDER = "Microsoft did not find a role holder that is new in the second scan. It can be a new group."
+NO_GROUP_PROOF = "Microsoft did not find a group, and ARRI could not prove that the group is gone."
+OTHER_PARENT = "The same role is at a different management group, and ARRI cannot tell if it contains this one."
+APP_NOT_CHECKED = "ARRI could not check if the app was made again."
 
 NOT_READ = (
     "Not read: app permissions, app owners, last use, PIM eligible roles and group memberships, deny assignments, "
@@ -154,6 +160,15 @@ def members_text(n: int, total: int) -> str:
 
 def flat(text: Any) -> str:
     return " ".join(str(text).split())
+
+
+# F8: the characters that change the direction of the text or the line.
+ODD_CHARS = [0x2028, 0x2029, 0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)]
+
+
+def safe(value: str) -> str:
+    """F8: the text that the terminal and the CSV show."""
+    return "".join("?" if ord(c) < 32 or 127 <= ord(c) < 160 or ord(c) in ODD_CHARS else c for c in value)
 
 
 # ---------------------------------------------------------------------------
@@ -240,6 +255,7 @@ class Scan:
             "arri_version": "0.3.0",
             "tenant_id": TENANT,
             "account": account,
+            "sample_group": "",
         }
         self.subs = {s: name for s, name in subs}
         self.users: list[dict] = []
@@ -257,9 +273,13 @@ class Scan:
         self.users.append({"id": uid, "name": name, "account": f"{name}@judge.invalid", "enabled": enabled})
         return uid
 
-    def app(self, aid: str, name: str = "", kind: str = "Application", enabled: bool = True) -> str:
+    def app(
+        self, aid: str, name: str = "", kind: str = "Application", enabled: bool = True, app_id: Optional[str] = None,
+    ) -> str:
+        """app_id: the application ID. Without it, each app identity has its own."""
         name = name or f"judge-app-{aid[-2:]}"
-        self.apps.append({"id": aid, "name": name, "app_id": pid("c" + aid[-1].lower()), "identity_type": kind, "enabled": enabled})
+        app_id = pid("c" + aid[-1].lower()) if app_id is None else app_id
+        self.apps.append({"id": aid, "name": name, "app_id": app_id, "identity_type": kind, "enabled": enabled})
         return aid
 
     def entra(self, aid: str, principal: str, ptype: str = "User", role: str = E_ADMIN, scope: str = TENANT_SCOPE) -> str:
@@ -322,6 +342,11 @@ class Scan:
         kept = [r for r in rows if r[key].lower() not in low]
         assert len(kept) < len(rows), f"judge: no row {ids} in {kind}"
         setattr(self, kind, kept)
+        return self
+
+    def sample(self, gid: str) -> "Scan":
+        """B13: the group that Microsoft gave as a control. A scan has it only when it found no group of a role."""
+        self.meta["sample_group"] = gid
         return self
 
     def drop_member(self, gid: str, mid: str) -> "Scan":
@@ -403,11 +428,17 @@ def row_key(kind: str, row: dict) -> tuple:
     return (kind, row["id"] if kind == "Entra role" else row["id"].lower())
 
 
+def azure_key(row: dict) -> tuple:
+    """Version 5: the key of an Azure assignment."""
+    return ("Azure role", *(row[k].lower() for k in ("id", "principal_id", "role_id")))
+
+
 class FakeLookup:
     """
     The lookup of a test. It records each call.
 
     An item that is in the second scan is found. An other item is not there.
+    For an Azure assignment, "the item" is its ID, its principal and its role.
     A group is found, but not when the second scan has group_found false for
     it. set() gives an other answer. blind(kind) makes each answer of one kind
     "not_there".
@@ -427,7 +458,7 @@ class FakeLookup:
         self.known = {row_key("user", r) for r in self.after["users"]}
         self.known |= {row_key("app identity", r) for r in self.after["app_identities"]}
         self.known |= {row_key("Entra role", r) for r in self.after["entra_role_assignments"]}
-        self.known |= {row_key("Azure role", r) for r in self.after["azure_role_assignments"]}
+        self.known |= {azure_key(r) for r in self.after["azure_role_assignments"]}
         self.known |= {row_key("group member", r) for r in self.after["group_members"]}
         return self
 
@@ -459,7 +490,7 @@ class FakeLookup:
             entry = self.after["lists"]["group_members"].get(key[1])
             there = entry is None or entry["group_found"]
         else:
-            there = key in self.known
+            there = (azure_key(row) if kind == "Azure role" else key) in self.known
         return Lookup(result="found" if there else "not_there", checked_at=CHECKED)
 
     def count(self, kind: str, ident: Any = None) -> int:
@@ -496,8 +527,9 @@ class Result:
     def app(self, aid: str) -> Any:
         return self._one("app identity", principal_id=aid)
 
-    def azure(self, aid: str) -> Any:
-        return self._one("Azure role", assignment_id=aid)
+    def azure(self, aid: str, **want: str) -> Any:
+        """want: more columns, when two rows have the same assignment ID."""
+        return self._one("Azure role", assignment_id=aid, **want)
 
     def entra(self, aid: str) -> Any:
         return self._one("Entra role", assignment_id=aid)
@@ -949,12 +981,13 @@ def read_csv(path: Any) -> list[dict]:
 
 def run_cli(
     monkeypatch: Any, tmp_path: Path, capsys: Any, argv: list[str], *, azure: Any = None, wire: Optional[Wire] = None,
-    credential: Any = None, subs: Any = SUBS, answer: Any = "0", sign_in: Any = None,
+    credential: Any = None, subs: Any = SUBS, answer: Any = "0", sign_in: Any = None, encoding: Optional[str] = None,
 ) -> Cli:
     """
     Run `arri ARGV` on the fakes. subs: the subscriptions that Azure lists, or
     an exception. answer: the text for the question about the subscriptions, or
-    an exception. sign_in: an exception of get_credential.
+    an exception. sign_in: an exception of get_credential. encoding: the text
+    encoding of the terminal. An other character is then an error of print().
     A question that is not the question of the contract stops the test.
     """
     from arri import engine, main, signin
@@ -999,11 +1032,18 @@ def run_cli(
     monkeypatch.setattr(sys, "argv", ["arri", *argv])
     capsys.readouterr()
     code: Any = 0
-    try:
-        main.main()
-    except SystemExit as exc:
-        code = exc.code if exc.code is not None else 0
-    out, err = capsys.readouterr()
+    with monkeypatch.context() as mp:
+        screen = io.TextIOWrapper(io.BytesIO(), encoding=encoding or "utf-8", errors="strict", newline="")
+        if encoding:
+            mp.setattr(sys, "stdout", screen)
+        try:
+            main.main()
+        except SystemExit as exc:
+            code = exc.code if exc.code is not None else 0
+        out, err = capsys.readouterr()
+        if encoding:
+            sys.stdout.flush()
+            out = screen.buffer.getvalue().decode(encoding)
     check_wire(wire)
     assert not getattr(azure, "violations", []), f"these Azure calls are not permitted: {azure.violations}"
     return Cli(code, out, err, reports, prompts)
