@@ -270,7 +270,7 @@ def _consent_screen_lines(run, endpoint_line: str, note: bool, cost_line: str, i
         endpoint_line,
     ]
     if note:
-        expected.append("  Note: principal names, role names, and scope paths will be sent to this endpoint.")
+        expected.append("  Note: ARRI sends principal names, IDs, role names and scope paths to this endpoint.")
     expected += ["", "Estimated size per selected principal:"]
     expected += [
         f"  - {p['principal_name']}: ~{_input_tokens(p)} input tok + ~{_OUT} output tok" for p in payloads

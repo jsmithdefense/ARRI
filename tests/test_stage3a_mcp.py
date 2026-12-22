@@ -23,9 +23,9 @@ How the judge reads the contract:
   principal_ids (default null) and dry_run (default true).
 - M2 ARRI_MCP_MAX_PRINCIPALS: the limit applies with dry_run true and false.
   "contains the number": the limit shows as a separate number (regex \\b9\\b).
-- M2 description: it names principal names, role names and scope paths, the
-  endpoint, dry_run=true (any case, "=" or ":"), and that the result goes to
-  the user ("show" and "user").
+- M2 description: it names principal names, IDs, role names and scope paths,
+  the endpoint, dry_run=true (any case, "=" or ":"), and that the result goes
+  to the user ("show" and "user").
 - M2 bad ARRI_MCP_MAX_PRINCIPALS (lead ruling 2026-12-14): "0", "-3",
   "abc" and "2.5" each give a tool error that names the variable, with
   dry_run true and false, with and without principal_ids, and no model call.
@@ -47,7 +47,7 @@ How the judge reads the contract:
   azure_rbac_enrich and azure_rbac_export_pdf. It has exactly one prompt,
   access_insight (CR-18 K6 replaced remediation_plan). The input schemas of azure_rbac_most_access (the
   renamed azure_rbac_get_high_risk, v0.3.0 CR-17 M1) and
-  azure_rbac_explain_role equal today's (literals below). These two tools
+  azure_rbac_explain_role equal the literals below. These two tools
   write no report file.
 - T: each test fails if the code builds an Azure credential or an
   AuthorizationManagementClient, opens a non-loopback connection, writes a
@@ -107,7 +107,7 @@ _HIGH_PRINCIPAL_KEYS = {
 }
 _PLAN_KEYS = {"endpoint", "model", "is_local", "data_leaves_machine", "principals", "estimated_cost_usd"}
 
-# Today's input schemas (main at eea85961, fastmcp 4.2.9).
+# The input schemas (fastmcp 4.2.9).
 _HIGH_SCHEMA = {
     "additionalProperties": False,
     "properties": {
@@ -121,7 +121,10 @@ _HIGH_SCHEMA = {
         "subscription_id": {
             "anyOf": [{"type": "string"}, {"type": "null"}],
             "default": None,
-            "description": "Restrict to one subscription. Omit for all visible subscriptions.",
+            "description": (
+                "Restrict to one subscription. Without it, ARRI uses AZURE_SUBSCRIPTION_ID when the server has that "
+                "variable. If not, ARRI analyzes all visible subscriptions with the state Enabled."
+            ),
         },
     },
     "type": "object",
@@ -136,7 +139,11 @@ _EXPLAIN_SCHEMA = {
         "subscription_id": {
             "anyOf": [{"type": "string"}, {"type": "null"}],
             "default": None,
-            "description": "Subscription to resolve the role definition against. Defaults to the first visible subscription.",
+            "description": (
+                "Subscription to resolve the role definition against. Without it, ARRI uses AZURE_SUBSCRIPTION_ID "
+                "when the server has that variable. If not, ARRI uses the first visible subscription with the state "
+                "Enabled."
+            ),
         },
     },
     "required": ["role_name"],
@@ -419,6 +426,7 @@ def test_m2_enrich_description(iso) -> None:
     text = (_tool(_ENRICH).description or "").lower()
     for words in ("principal name", "role name", "scope path", "endpoint", "show", "user"):
         assert words in text, f"the description does not say {words!r}: {text}"
+    assert re.search(r"\bids\b", text), f"the description does not name the IDs: {text}"
     assert re.search(r"dry_run\s*[=:]\s*`?true", text), f"the description does not say dry_run=true: {text}"
 
 

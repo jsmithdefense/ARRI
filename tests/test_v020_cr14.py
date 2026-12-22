@@ -520,7 +520,7 @@ def test_k1f_anthropic_note_says_the_request_does_not_work_yet() -> None:
         assert word in note, f"K1f: the anthropic preset note does not name {word}: {note!r}"
     assert re.search(r"not work|does not|doesn't|cannot|rejects", note, re.I), f"K1f: the note does not say it fails: {note!r}"
     comment = " ".join(raw.get("_presets_comment") or [])
-    assert "does not read" in comment, "K1f: the presets block is no longer marked as an example the tool does not read"
+    assert "ARRI reads only the ollama entry" in comment, f"K1f: the comment does not say which entry ARRI reads: {comment!r}"
 
 
 def test_k1f_loader_still_ignores_the_presets_block(ex) -> None:

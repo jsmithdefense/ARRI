@@ -114,9 +114,11 @@ GROUP_GONE = "The group is gone."
 GROUP_NO_ROLE = "The group holds no role in the second scan."
 ACCESS_UNKNOWN = "The item is gone. ARRI could not check if the same access is held another way: "
 PIM = "ARRI does not read PIM eligible access. This can also be an activation that ended."
+# E8: the first text of each pair is for an item that is not there. The second is for each other item.
 RESTORE = "A restore of the deleted account or group can bring this back."
 RESTORE_USABLE = "A restore of the deleted account or group can make this access usable again."
 RESTORE_UNKNOWN = "ARRI could not check if a restore can bring this back."
+USABLE_UNKNOWN = "ARRI could not check if a restore can make this access usable again."
 PRINCIPAL_GONE = "The principal is gone, and this assignment stays."
 NOT_KNOWN = "not known"
 APP_AGAIN = "This app was deleted and made again with the same application ID."
@@ -135,7 +137,8 @@ FIXED_NOTES = (
     "different roles.",
     '"Gone" means that the item was not active at the time of the check. It does not mean that it is permanently '
     "deleted, or that the person or app has no access.",
-    "Microsoft can show a change some minutes late. An open sign-in can keep its access until its token ends.",
+    "Microsoft can show or apply a change late. It documents up to 10 minutes for an Azure role, and up to one day in "
+    "some cases, for example for a managed identity. An open sign-in can keep its access until its token ends.",
 )
 OTHER_ACCOUNT = "The two scans used different accounts. A different account can see different items."
 PROTECT = "Protect these files. They have names and IDs."

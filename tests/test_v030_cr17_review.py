@@ -589,7 +589,7 @@ def test_j27_most_access_description_has_the_facts(monkeypatch, tmp_path) -> Non
     tools = {t.name: t for t in _mcp(lambda c: c.list_tools())}
     desc = " ".join((tools["azure_rbac_most_access"].description or "").split()).lower()
     facts = {
-        "Microsoft defines the tiers": r"microsoft defines",
+        "Microsoft defines the privileged administrator roles": r"microsoft defines the privileged administrator roles",
         "the scope order": r"scope (hierarchy|order)",
         "tier before scope is ARRI's choice": r"arri'?s choice|choice of arri",
         "no group expansion": r"group members|expand groups?",
