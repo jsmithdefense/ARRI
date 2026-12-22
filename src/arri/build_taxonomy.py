@@ -1,14 +1,13 @@
 """
 Purpose:
-Generate the analyst-editable RBAC role taxonomy by inspecting Azure role definition
-permissions.
+Generate the RBAC role taxonomy by inspecting Azure role definition permissions.
 
 Process:
 1. Get the role definitions. By default, enumerate them from the Azure RBAC API.
    With --from-file, read them from a JSON export. No Azure call occurs then.
 2. Inspect each role's actions, notActions, dataActions and notDataActions.
 3. Infer a capability bucket.
-4. Write the resulting role -> bucket mapping to the taxonomy file used at runtime.
+4. Write the resulting role -> bucket mapping to the taxonomy file.
 
 Usage:
     python -m arri.build_taxonomy
@@ -18,9 +17,9 @@ Output:
 src/arri/config/role_taxonomy.json
 
 Notes:
-- This file is both generated and editable.
-- The runtime analyzer loads this same taxonomy file.
-- Analysts can review and adjust classifications after generation.
+- ARRI loads this file, but it classifies each role from the permissions in its
+  definition.
+- Thus an edit of this file does not change the ranking.
 """
 
 from __future__ import annotations

@@ -13,8 +13,8 @@ directly. There are three reasons:
    agree.
 
 No tool changes Azure. That is intentional. ARRI has no code that writes to
-Azure (CR-18), and the server never builds an AuthorizationManagementClient. Three
-tools write local files only:
+Azure (CR-18), and the server uses the AuthorizationManagementClient only to read.
+Three tools write local files:
 - azure_rbac_analyze saves a report file. It uses the same writer as the CLI.
 - azure_rbac_enrich sends report data to the configured AI model, and writes
   the result into the report file. It makes no model call when dry_run is
@@ -31,9 +31,9 @@ tool error that tells the user to do `arri login`.
 The prompt access_insight gives the AI insight instructions and the data of
 a report to the client's own model. It makes no model call (CR-18 K6).
 
-The server sends the list of classifications in three places: the server
-instructions, the description of each tool, and the resource
-azure-rbac://taxonomy. This is intentional. A client that sees only one
+The server sends the list of classifications in three places. These are the
+server instructions, the descriptions of the three analysis tools, and the
+resource azure-rbac://taxonomy. This is intentional. A client that sees only one
 classification at a time will invent a classification that does not exist. If
 the server sends the full list, the client cannot do this.
 """
@@ -74,8 +74,9 @@ from .risk_model import (
 )
 from .scope_utils import mask_value, report_mask_ids
 
-# The server puts this text in the instructions and in each tool description.
-# Thus the full list goes to the client with each initialize and tools/list.
+# The server puts this text in the instructions and in the descriptions of the
+# three analysis tools. Thus the full list goes to the client with each
+# initialize and tools/list.
 _BUCKET_LIST = ", ".join(CAPABILITY_BUCKETS)
 _VOCABULARY_NOTE = (
     f"Role classifications are a closed set of exactly {len(CAPABILITY_BUCKETS)} "
@@ -140,8 +141,10 @@ mcp = FastMCP(
         "With a report_id, azure_rbac_enrich adds AI summaries (call it with "
         "dry_run=true first and show the plan to the user), "
         "azure_rbac_export_pdf makes a PDF, and the access_insight prompt "
-        "gives the data to your own model. These tools never modify Azure; "
-        "they only read it and write local report files.\n\n"
+        "gives the data to your own model. These tools never modify Azure. "
+        "They read it and write local files. With dry_run=false, "
+        "azure_rbac_enrich also sends names, IDs, roles and scope paths to "
+        "the AI model endpoint.\n\n"
         + _VOCABULARY_NOTE
     ),
 )
@@ -153,7 +156,8 @@ mcp = FastMCP(
     description=(
         "The complete set of role capability classifications this server can "
         "return, each with its meaning and its access tier. Also the list of "
-        "the tiers, and the Microsoft source of change_access and full_control. "
+        "the tiers, and the Microsoft page that ARRI bases change_access and "
+        "full_control on. "
         "The classification read_only gets the tier read_only only when each "
         "action of the role ends with /read and no action names a key, a secret "
         "or a token or has a wildcard (except */read and "
@@ -188,8 +192,9 @@ def _default_subscription_ids(subscription_id: Optional[str]) -> Optional[list[s
 
     If the argument is empty, the function uses AZURE_SUBSCRIPTION_ID. Thus you
     can limit the server to one subscription with the configuration. None means
-    all the subscriptions that you can see. Demo mode ignores
-    AZURE_SUBSCRIPTION_ID, because a real ID is not in the demo tenant.
+    all visible subscriptions with the state Enabled. azure_rbac_explain_role
+    then uses the first one. Demo mode ignores AZURE_SUBSCRIPTION_ID, because a
+    real ID is not in the demo tenant.
     """
     if subscription_id and subscription_id.strip():
         return [subscription_id.strip()]
@@ -278,7 +283,7 @@ async def azure_rbac_analyze(
     ctx: Context,
     subscription_id: Annotated[
         Optional[str],
-        Field(description="Subscription to analyze. Omit to analyze all visible subscriptions."),
+        Field(description="Subscription to analyze. Without it, ARRI uses AZURE_SUBSCRIPTION_ID when the server has that variable. If not, ARRI analyzes all visible subscriptions with the state Enabled."),
     ] = None,
     top_n: Annotated[
         int,
@@ -314,17 +319,19 @@ async def azure_rbac_analyze(
     name="azure_rbac_most_access",
     annotations=_READ_ONLY_TOOL,
     description=(
-        "Return the principals with the most access across all accessible "
-        "subscriptions, in rank order. The rank keys are the tier (change "
+        "Return the principals with the most access across the subscriptions "
+        "of this call, in rank order. The rank keys are the tier (change "
         "access, then full control, then change access that a condition "
         "limits, then other, then read only), then the breadth (the widest "
         "scope of that tier: root, management group, subscription, resource "
         "group, resource), then the spread (the number of scopes at that tier "
-        "and breadth). Microsoft defines the tiers change access and full "
-        "control, and the scope hierarchy. The limited tier, the read only "
-        "tier and tier before scope are ARRI's choice. ARRI ranks by a "
+        "and breadth). Microsoft defines the privileged administrator roles "
+        "and the scope hierarchy. ARRI bases the tiers change access and full "
+        "control on those roles. The split into two tiers, their order, the "
+        "limited tier, the read only tier and tier before scope are ARRI's "
+        "choice. ARRI ranks by a "
         "condition only when the condition is a list of the roles that the "
-        "holder can assign. ARRI ranks standing access that is assigned "
+        "holder can assign. ARRI ranks active role assignments that are assigned "
         "directly: it does not expand groups (it does not count group "
         "members), and it does not read PIM eligible assignments or deny "
         "assignments. Use this to "
@@ -341,7 +348,7 @@ async def azure_rbac_most_access(
     ] = 10,
     subscription_id: Annotated[
         Optional[str],
-        Field(description="Restrict to one subscription. Omit for all visible subscriptions."),
+        Field(description="Restrict to one subscription. Without it, ARRI uses AZURE_SUBSCRIPTION_ID when the server has that variable. If not, ARRI analyzes all visible subscriptions with the state Enabled."),
     ] = None,
 ) -> dict[str, Any]:
     """The principals with the most access. Read-only."""
@@ -393,7 +400,7 @@ async def azure_rbac_explain_role(
     ],
     subscription_id: Annotated[
         Optional[str],
-        Field(description="Subscription to resolve the role definition against. Defaults to the first visible subscription."),
+        Field(description="Subscription to resolve the role definition against. Without it, ARRI uses AZURE_SUBSCRIPTION_ID when the server has that variable. If not, ARRI uses the first visible subscription with the state Enabled."),
     ] = None,
 ) -> dict[str, Any]:
     """Explain a single role. Read-only."""
@@ -423,9 +430,10 @@ def _model_config() -> LLMConfig:
     The MCP server has no user at a keyboard, so it sends data only to an
     endpoint that the operator set. llm_client.operator_base_url holds the
     rule: LLM_BASE_URL, or a base_url in the file that ARRI_LLM_CONFIG
-    names. The base_url in the packaged config/llm.json does not count. The
-    model name, the prices and the other values come from the environment or
-    the file, as in the CLI.
+    names. When ARRI_LLM_CONFIG is not set, a base_url in the settings that
+    the GUI saved also counts. The base_url in the packaged config/llm.json
+    does not count. The model name, the prices and the other values come from
+    the environment or the file, as in the CLI.
 
     If no endpoint is set, raise a ToolError that starts with "No AI model is
     configured".
@@ -440,9 +448,11 @@ def _model_config() -> LLMConfig:
         raise ToolError(
             "No AI model is configured for the MCP server. Set LLM_BASE_URL "
             "(and LLM_MODEL) in the environment of the MCP server, or set "
-            f"{LLM_CONFIG_ENV} to a JSON file with base_url and model. The "
-            "packaged config/llm.json does not count here. For a local Ollama "
-            "server, use LLM_BASE_URL=http://localhost:11434/v1."
+            f"{LLM_CONFIG_ENV} to a JSON file with base_url and model. When "
+            f"{LLM_CONFIG_ENV} is not set, the AI model settings that the ARRI "
+            "GUI saved also count. The packaged config/llm.json does not count "
+            "here. For a local Ollama server, use "
+            "LLM_BASE_URL=http://localhost:11434/v1."
         )
 
     try:
@@ -509,15 +519,16 @@ def _enrich(report_id: str, principal_ids: Optional[list[str]], dry_run: bool) -
     description=(
         "Add AI capability summaries and if-compromised analysis to the principals "
         "of a saved report (report_id from azure_rbac_analyze). This sends "
-        "principal names, role names and scope paths to the configured AI "
+        "principal names, IDs, role names and scope paths to the configured AI "
         "model endpoint. Always call it first with dry_run=true (the default): "
         "that makes no model call and returns the endpoint, whether the data "
         "leaves the machine, the selected principals and the estimated cost. "
         "Show that result to the user, and call it with dry_run=false only "
         "after the user agrees. dry_run=false writes the results into the "
-        "report file and returns them. It never changes Azure. The operator "
-        "sets the endpoint with LLM_BASE_URL or ARRI_LLM_CONFIG; the packaged "
-        "default endpoint is not used here. The server "
+        "report file and returns them. It never changes Azure. The endpoint "
+        "comes from LLM_BASE_URL, from the file that ARRI_LLM_CONFIG names, or "
+        "from the AI model settings that the ARRI GUI saved. ARRI has no "
+        "default endpoint. The server "
         f"setting {MAX_PRINCIPALS_ENV} can limit the number of principals in "
         "one call."
     ),

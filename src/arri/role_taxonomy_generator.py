@@ -684,8 +684,10 @@ def explain_permissions(blocks: List[PermissionBlock]) -> Dict[str, Any]:
     # gets the bucket of the first rule: data write before data read, and
     # data read before narrow resource control and read only.
 
-    # 4) Data plane write. The role can change or delete stored data. A verb
-    #    write is a Microsoft rule. An "/action" write is tool judgment.
+    # 4) Data plane write. The role can change, delete, send, receive or sign
+    #    data. ARRI also counts a data action here when it does not recognize it
+    #    as a read. A verb write is a Microsoft rule. An "/action" write is tool
+    #    judgment.
     data_write = _write_evidence(data_actions)
     if data_write:
         action, basis = data_write
@@ -816,10 +818,11 @@ def resolve_role_classification(
     Classify one assigned role. The CLI and the MCP server both use this.
 
     - A definition is given: infer the bucket from its permissions. The
-      analyst taxonomy does not change the result. A condition does not
+      generated taxonomy file does not change the result. A condition does not
       change it too (CR-20 N10): it changes only the tier.
-    - No definition, but the role is in analyst_taxonomy: use that bucket.
-      The file is an analyst decision, so the basis is tool_judgment.
+    - No definition, but the role is in the generated taxonomy file
+      (analyst_taxonomy): use that bucket. The bucket comes from the generated
+      file and not from a definition. Thus the basis is tool_judgment.
     - Neither: custom_or_unknown, basis tool_judgment.
 
     Returns:

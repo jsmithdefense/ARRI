@@ -285,7 +285,8 @@ def run_analysis(
     minus AI enrichment.
 
     Args:
-        subscription_ids: Subscription ids to analyze. None means all visible.
+        subscription_ids: Subscription ids to analyze. None means all visible
+            subscriptions with the state Enabled.
         top_n: How many principals to return, in rank order (CR-17 A3).
         resolve_names: Check each principal in Microsoft Graph. Without
             it, each principal is "unresolved" and ARRI lists no orphan.
@@ -428,7 +429,7 @@ def explain_role(
     Args:
         role_name: Role display name, e.g. "Contributor". Case-insensitive.
         subscription_id: Subscription to resolve the definition against.
-            Defaults to the first visible subscription.
+            Defaults to the first visible subscription with the state Enabled.
     """
     if not role_name or not role_name.strip():
         raise ValueError("role_name is required")

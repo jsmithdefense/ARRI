@@ -14,7 +14,7 @@ Rules for this module:
 1. It makes no network connection.
 2. It does not build an azure.identity credential. DemoCredential is a plain
    object. It cannot get a token.
-3. A delete changes only the data in memory. It does not change a file.
+3. It has no delete function. It does not change a file.
 """
 
 from __future__ import annotations
@@ -103,7 +103,7 @@ def _tenant_file() -> dict[str, Any]:
 
 
 class _DemoTenant:
-    """The demo tenant in memory. A delete changes only this object."""
+    """The demo tenant in memory."""
 
     def __init__(self, data: dict[str, Any]):
         self.subscriptions = [dict(s) for s in data["subscriptions"]]

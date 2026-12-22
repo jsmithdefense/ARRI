@@ -103,7 +103,8 @@
   var exported = false;
   // True when the header button opened the AI model settings outside step 3.
   var settingsOpen = false;
-  // null: not known yet. false: no usable AI model endpoint (CR-16 W5).
+  // null: not known yet. false: no usable AI model endpoint, or no model name
+  // (CR-16 W5).
   var aiUsable = null;
   // The principals of the last results() value, the number of them that show
   // as rows, and the number that the scan found (CR-22 S5).
@@ -1067,7 +1068,7 @@
   }
 
   // Tell if an AI model endpoint and a model are set. With no usable
-  // endpoint, step 5 says "AI is off" (CR-16 W5).
+  // endpoint or no model name, step 5 says "AI is off" (CR-16 W5).
   function refreshAiState() {
     return call(api.model_settings()).then(function (st) {
       aiUsable = !!(st.ok && st.base_url && st.model);
@@ -1955,7 +1956,7 @@
     $("set-model-list").addEventListener("change", onModelChosen);
     $("sign-out").addEventListener("click", onSignOut);
     // CR-16: the steps, the run of the ticked principals and the question
-    // before a step back.
+    // before a new scan.
     $("step-back").addEventListener("click", onBack);
     $("step-next").addEventListener("click", onNext);
     for (var n = 1; n <= STEP_COUNT; n += 1) {

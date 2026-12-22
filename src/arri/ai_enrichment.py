@@ -1,10 +1,11 @@
 """
 AI enrichment for the CLI. This module asks the user and prints the result.
 
-The module does not depend on one supplier. The endpoint, the model and the
-credential come from config/llm.json and from the environment. Refer to
-arri/llm_client.py. A remote service and a local model server use the same code.
-There is no special condition for one or the other. Thus a company can use its
+The module does not depend on one supplier. The endpoint and the model come from
+the environment or from a settings file. ARRI_LLM_CONFIG can name that file.
+Without it, ARRI reads config/llm.json and then the settings that the GUI saved.
+The credential comes only from LLM_API_KEY. Refer to arri/llm_client.py. A remote
+service and a local model server use the same client. Thus a company can use its
 own endpoint. ARRI cannot know where that endpoint sends the data next.
 
 The work is in arri/engine.py: the payload, the plan, the model call and the
@@ -96,7 +97,7 @@ def _confirm_endpoint(plan: dict[str, Any]) -> bool:
     print("=" * 90)
     print(f"  {plan['endpoint']}")
     if not plan["is_local"]:
-        print("  Note: principal names, role names, and scope paths will be sent to this endpoint.")
+        print("  Note: ARRI sends principal names, IDs, role names and scope paths to this endpoint.")
     print()
     print("Estimated size per selected principal:")
     for p in plan["principals"]:

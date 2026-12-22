@@ -4,8 +4,8 @@ How the access cleanup check reads Microsoft Graph (CR-31, section C).
 read_list gives all rows of a list, read_object gives one object, and
 read_count gives one number. Each request is a GET.
 
-The cleanup check reports an item as gone when a list does not have it. Thus a
-list that stopped early must never look full: "complete" is True only when
+The cleanup check can report an item as gone when a list does not have it. Thus
+a list that stopped early must never look full: "complete" is True only when
 each page was good and the last page had no next link (C2). main._graph_send
 has shorter waits, and it does not give the reason of a failure. The scan of
 v0.3.0 uses it, and it does not change (C8).

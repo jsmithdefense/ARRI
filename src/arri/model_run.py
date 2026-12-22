@@ -15,9 +15,10 @@ These are the rules:
   real tenant data goes to a model.
 - The endpoint rule is the rule of the MCP server
   (llm_client.operator_base_url): LLM_BASE_URL, or a base_url in the file
-  that ARRI_LLM_CONFIG names. The packaged config/llm.json does not count.
-  With no endpoint, the tool prints "No AI model is configured", makes no
-  request and stops with exit code 2.
+  that ARRI_LLM_CONFIG names. When ARRI_LLM_CONFIG is not set, a base_url in
+  the settings that the GUI saved also counts. The packaged config/llm.json
+  does not count. With no endpoint, the tool prints "No AI model is
+  configured", makes no request and stops with exit code 2.
 - The tool never prints or writes the API key or a request header. It also
   never prints or writes the user-info part of the endpoint URL
   (`user:password@`), and it does not send that part.
@@ -298,8 +299,10 @@ def _model_config() -> tuple[LLMConfig, list[str]]:
         print(
             "No AI model is configured for the model run. Set LLM_BASE_URL (and "
             f"LLM_MODEL), or set {LLM_CONFIG_ENV} to a JSON file with base_url and "
-            "model. The packaged config/llm.json does not count here. For a local "
-            "Ollama server, use LLM_BASE_URL=http://localhost:11434/v1.",
+            f"model. When {LLM_CONFIG_ENV} is not set, the AI model settings that "
+            "the ARRI GUI saved also count. The packaged config/llm.json does not "
+            "count here. For a local Ollama server, use "
+            "LLM_BASE_URL=http://localhost:11434/v1.",
             file=sys.stderr,
         )
         raise SystemExit(EXIT_NOT_CONFIGURED)

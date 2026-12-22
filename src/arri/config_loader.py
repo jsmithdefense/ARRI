@@ -231,7 +231,7 @@ def packaged_llm_presets() -> Dict[str, Dict[str, Any]]:
 
 def load_risk_config(project_root: Path | None = None) -> RiskConfig:
     """
-    Load the analyst taxonomy file config/role_taxonomy.json.
+    Load the generated taxonomy file config/role_taxonomy.json.
 
     The file is optional. If it is missing, each role is classified from
     its permissions only, and a role without a definition is

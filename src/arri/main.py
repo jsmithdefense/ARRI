@@ -86,8 +86,8 @@ def build_runtime_taxonomy(records, definitions, analyst_taxonomy):
     Each role goes through resolve_role_classification. That is the same
     code path as analysis_api.explain_role.
     - A role with a definition gets the bucket that its permissions give.
-      The analyst taxonomy does not change it.
-    - A role without a definition gets the bucket of the analyst taxonomy
+      The generated taxonomy file does not change it.
+    - A role without a definition gets the bucket of the generated taxonomy
       file, or custom_or_unknown.
 
     Returns:
@@ -1065,7 +1065,7 @@ def _cleanup_check_command(file: str | None) -> None:
         live = LiveLookup(credential)
 
         def lookup(kind: str, row: dict[str, Any]) -> Any:
-            _progress("Checking each item that the second scan did not list")
+            _progress("Checking items that the second scan did not list")
             return live(kind, row)
 
     rows = compare_scans(before, after, lookup)
@@ -1112,7 +1112,7 @@ def _run() -> None:
     parser.add_argument(
         "--quiet",
         action="store_true",
-        help="Suppress AI enrichment output; only print progress lines",
+        help="Do not print the role list, the principal list and the AI text. The report file has them.",
     )
     parser.add_argument(
         "--demo",
@@ -1189,8 +1189,9 @@ def _run() -> None:
         help="Scan again, compare with the first scan and write a CSV file.",
         description=(
             "Scan again after the cleanup, with the subscriptions of the first "
-            "scan. ARRI compares the two scans, checks directly each item that "
-            "is not in the second scan, and writes a CSV file."
+            "scan. ARRI compares the two scans and writes a CSV file. When the "
+            "second scan read the full list, ARRI checks directly each item that "
+            "is missing from it."
         ),
     )
     check_parser.add_argument("before", metavar="BEFORE", nargs="?", help="The file of the first scan.")
