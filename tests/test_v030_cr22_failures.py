@@ -238,7 +238,8 @@ def test_f4_mcp_and_gui(ctx, monkeypatch, tmp_path) -> None:
     end = gui._wait(api)
     assert end["state"] == "error" and end["error"].endswith(_want(S2, "auth_code")), f"F4: the GUI: {end}"
     c22.no_raw_text(json.dumps(end), "the GUI")
-    cs.seams(monkeypatch, tmp_path / "mcp", c22.failing(S2, "auth_code"))
+    # The guard of ctx blocks the network.
+    cs.seams(monkeypatch, tmp_path / "mcp", c22.failing(S2, "auth_code"), block_sockets=False)
     text = _tool_error("azure_rbac_analyze")
     assert _want(S2, "auth_code") in text, f"F4: the MCP tool: {text}"
     c22.no_raw_text(text, "the MCP tool")
@@ -370,7 +371,8 @@ def test_f6_without_a_status_the_texts_stay(ctx, monkeypatch, tmp_path) -> None:
 
     out = c22.gui_api(ctx, c22.broken_list(ctx.mp, "sign_in"), js.FakeGraph()).list_subscriptions()
     assert out == {"ok": False, "error": "ARRI cannot list the subscriptions: judge: the sign-in expired"}, f"F6: {out}"
-    cs.seams(monkeypatch, tmp_path / "role", c22.failing(S2, "sign_in", "definitions"))
+    # The guard of ctx blocks the network.
+    cs.seams(monkeypatch, tmp_path / "role", c22.failing(S2, "sign_in", "definitions"), block_sockets=False)
     with pytest.raises(ClientAuthenticationError) as info:
         analysis_api.explain_role("Reader", S2)
     assert "judge: the sign-in expired" in str(info.value), f"F6: {info.value}"

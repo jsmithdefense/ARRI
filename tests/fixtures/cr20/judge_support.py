@@ -369,8 +369,19 @@ def explain(monkeypatch, tenant: js.FakeTenant, role: str, sub: Optional[str] = 
 # ---------------------------------------------------------------------------
 
 
-def seams(monkeypatch, tmp_path: Path, tenant: js.FakeTenant, graph: Optional[js.FakeGraph] = None) -> Path:
-    """Set the fakes of js.run_fake, but run nothing. Give the reports folder."""
+def seams(
+    monkeypatch,
+    tmp_path: Path,
+    tenant: js.FakeTenant,
+    graph: Optional[js.FakeGraph] = None,
+    block_sockets: bool = True,
+) -> Path:
+    """
+    Set the fakes of js.run_fake, but run nothing. Give the reports folder.
+
+    Give block_sockets=False in a test that uses the ctx fixture of the GUI
+    tests. The docstring of js.install_graph gives the reason.
+    """
     from arri import analysis_api
 
     reports = js.clean_env(monkeypatch, tmp_path)
@@ -378,7 +389,7 @@ def seams(monkeypatch, tmp_path: Path, tenant: js.FakeTenant, graph: Optional[js
     monkeypatch.setattr(analysis_api, "_credential", lambda *a, **k: js.FakeCredential())
     monkeypatch.setattr(analysis_api, "_client_factory", lambda *a, **k: factory)
     monkeypatch.setattr(analysis_api, "enumerate_subscriptions", lambda *a, **k: tenant.subscription_list())
-    js.install_graph(monkeypatch, graph or graph_for(tenant))
+    js.install_graph(monkeypatch, graph or graph_for(tenant), block_sockets=block_sockets)
     return reports
 
 
