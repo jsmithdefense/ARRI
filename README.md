@@ -2,7 +2,7 @@
 
 ARRI shows who has the most directly assigned access in your Azure subscriptions.
 
-- It ranks users, groups, service principals and managed identities.
+- It ranks users, groups and app identities.
 - It lists the role assignments of deleted principals.
 - It shows subscriptions with one owner, or more than three.
 
@@ -10,7 +10,6 @@ ARRI only reads Azure. The results stay on your computer, unless you use AI summ
 
 ```
 Rank 1 | demo-owner | Resolved | Owner at subscription scope on 2 scopes
-Rank 3 | demo-contributor | Resolved | Contributor at subscription scope
 ```
 
 ## Install
@@ -23,7 +22,7 @@ cd ARRI
 pipx install .
 ```
 
-For the desktop window, use `pipx install ".[gui]"` instead.
+With the desktop window: `pipx install ".[gui]"`.
 
 ## Use
 
@@ -32,12 +31,14 @@ For the desktop window, use `pipx install ".[gui]"` instead.
 | `arri --demo` | Scans a demo tenant. No Azure account. |
 | `arri login` | Opens the browser and saves the sign-in. |
 | `arri` | Scans your subscriptions and saves a report. |
+| `arri cleanup scan` | Saves a scan before a cleanup. |
+| `arri cleanup check FILE` | Shows what is gone after it. |
 | `arri gui` | Opens the desktop window. |
 | `arri logout` | Removes the sign-in. |
 | `arri-mcp` | Starts the MCP server for AI assistants. |
 
 - Use an account with only the `Reader` role.
-- Protect the reports. They have names and IDs.
+- Protect the saved files. They have names and IDs.
 - AI summaries are optional: [set a model](docs/REFERENCE.md#ai-model-optional).
 
 ## Rank order
@@ -48,12 +49,12 @@ For the desktop window, use `pipx install ".[gui]"` instead.
 4. Other
 5. Read only
 
-In each tier, a wider scope ranks higher. This order is [ARRI's choice](docs/REFERENCE.md#how-arri-ranks). A low rank does not prove low access.
+This order is [ARRI's choice](docs/REFERENCE.md#how-arri-ranks). A low rank does not prove low access.
 
 ## Limits
 
-- ARRI does not show group members, PIM eligible roles, Microsoft Entra roles, app permissions, app owners or last use.
-- The results were checked only in [one small lab](docs/REFERENCE.md#lab-result-2026-12-19), on macOS.
+- The ranking does not show group members, PIM eligible roles, Microsoft Entra roles, app permissions, app owners or last use.
+- The ranking was checked only in [one small lab](docs/REFERENCE.md#lab-result-2026-12-19), on macOS.
 - This early release is not stable.
 
-[All details and limits](docs/REFERENCE.md) | [Apache License 2.0](LICENSE)
+[All details](docs/REFERENCE.md) | [Apache License 2.0](LICENSE)

@@ -940,6 +940,166 @@ def _stop_on_removed_flag(argv: list[str]) -> None:
         sys.exit(2)
 
 
+def _list_subscriptions(credential: Any) -> Any:
+    """Read the subscriptions of the sign-in. A refused sign-in stops the run."""
+    try:
+        return enumerate_subscriptions(credential)
+    except AzureError as exc:
+        if is_sign_in_failure(exc):
+            _fail_sign_in(exc)
+        raise SubscriptionListError(exc) from exc
+
+
+def _ask_subscriptions(available_subs: Any, demo: bool = False) -> list[dict[str, str]]:
+    """Ask for the subscriptions. Stop with exit code 1 when there is none."""
+    if not available_subs:
+        print("No active subscriptions found.")
+        skipped = skipped_line(skipped_count(available_subs))
+        if skipped:
+            print(skipped)
+        if not demo:
+            # A sign-in with no --tenant can go to a tenant that has no
+            # subscriptions. The message must tell the user what to do.
+            print(
+                "The subscriptions can be in a different tenant (directory) than the "
+                "tenant of this sign-in. This is usual for a personal Microsoft account.\n"
+                "Run `arri login --tenant TENANT`. TENANT is the tenant id or the "
+                "domain name that the Azure portal shows."
+            )
+        sys.exit(1)
+
+    try:
+        selected_subs = select_subscriptions_interactive(available_subs)
+    except EOFError:
+        # End of input (a closed stdin) does not select all subscriptions.
+        # An empty line does. Stop with exit code 1.
+        print()
+        _fail(
+            "No input at the subscription question. ARRI stops. "
+            "Give the numbers of the subscriptions, or 0 for all."
+        )
+
+    if not selected_subs:
+        print("No subscriptions selected.")
+        sys.exit(1)
+    return selected_subs
+
+
+def _progress(message: str) -> None:
+    """Show one step of the cleanup check in a terminal, on one line that changes."""
+    if sys.stdout.isatty():
+        print(f"\r{message:<70}", end="", flush=True)
+
+
+def _write_cleanup_file(write: Callable[..., str], *args: Any) -> str:
+    """Write a file of the cleanup check. Give its path. A failed write stops the run (CR-31 A4)."""
+    try:
+        return write(*args)
+    except OSError as exc:
+        _fail(f"ARRI could not write a file: {exc}")
+
+
+def _cleanup_scan_command() -> None:
+    """Do `arri cleanup scan`: write the first scan file (CR-31 A1)."""
+    from .cleanup_compare import NOT_READ, PROTECT, lists_not_read, safe_text
+    from .cleanup_scan import run_cleanup_scan, write_scan
+
+    credential = _sign_in_for_scan()
+    selected_subs = _ask_subscriptions(_list_subscriptions(credential))
+    document = run_cleanup_scan(selected_subs, credential, progress=_progress)
+    path = _write_cleanup_file(write_scan, document)
+
+    _progress("")
+    count = {part: len(document[part]) for part in document if part not in ("metadata", "lists")}
+    lines = [
+        "",
+        f"ARRI read {count['users']} users, {count['app_identities']} app identities, "
+        f"{count['azure_role_assignments']} Azure roles, {count['entra_role_assignments']} Entra roles and "
+        f"{count['group_members']} group members.",
+    ]
+    gaps = lists_not_read(document, "first")
+    if gaps:
+        lines += ["ARRI did not read these lists completely:", *(f"- {name}: {reason}" for name, reason in gaps)]
+    lines += ["", NOT_READ, ""]
+    for line in lines:
+        print(mask_tenant(safe_text(line), [credential.tenant_id]))
+    print(f"The first scan is in {path}")
+    print("After the cleanup, run `arri cleanup check` with this file.")
+    print(PROTECT)
+
+
+def _check_same_tenant(before: dict[str, Any], credential: Any) -> None:
+    """Stop when the first scan and the sign-in are not for the same tenant (CR-31 D7)."""
+    first, now = before["metadata"].get("tenant_id"), credential.tenant_id
+    if not all(isinstance(t, str) and t.strip() for t in (first, now)):
+        _fail("ARRI cannot check that the two scans are from the same tenant.")
+    if first.strip().lower() != now.strip().lower():
+        _fail("This sign-in is for a different tenant than the first scan.")
+
+
+def _cleanup_check_command(file: str | None) -> None:
+    """
+    Do `arri cleanup check`: read again, compare, and write the CSV file
+    (CR-31 A2). Without a file, compare the two scans of the demo (A3).
+    """
+    from .cleanup_compare import PROTECT, DemoLookup, LiveLookup, compare_scans, report_lines, write_csv
+    from .cleanup_scan import load_scan, run_cleanup_scan, write_scan
+
+    paths = []
+    if file is None:
+        from .demo import DEMO_DIR
+
+        print("DEMO MODE: ARRI compares two invented scans in the package. It makes no Azure call.")
+        print()
+        before, after = (load_scan(DEMO_DIR / name) for name in ("cleanup_before.json", "cleanup_after.json"))
+        lookup: Any = DemoLookup()
+    else:
+        # A wrong file stops the run before the sign-in (D6).
+        before = load_scan(file)
+        credential = _sign_in_for_scan()
+        _check_same_tenant(before, credential)
+        subs = [{"id": k, "name": v["name"]} for k, v in before["lists"]["azure_role_assignments"].items()]
+        after = run_cleanup_scan(subs, credential, progress=_progress)
+        # The file is on the disk before the first lookup starts (A2).
+        paths.append(("The second scan", _write_cleanup_file(write_scan, after)))
+        live = LiveLookup(credential)
+
+        def lookup(kind: str, row: dict[str, Any]) -> Any:
+            _progress("Checking each item that the second scan did not list")
+            return live(kind, row)
+
+    rows = compare_scans(before, after, lookup)
+    paths.append(("The result", _write_cleanup_file(write_csv, rows, before, after)))
+
+    if file is not None:
+        _progress("")
+        print()
+    for line in report_lines(rows, before, after):
+        print(mask_tenant(line, [before["metadata"]["tenant_id"]]))
+    print()
+    for name, path in paths:
+        print(f"{name} is in {path}")
+    print(PROTECT)
+
+
+def _cleanup_command(args: argparse.Namespace) -> None:
+    """Do `arri cleanup scan` or `arri cleanup check` (CR-31)."""
+    # A name can have a character that the terminal cannot show. It becomes "?" (F8).
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    try:
+        if args.cleanup_command == "scan":
+            _cleanup_scan_command()
+        else:
+            _cleanup_check_command(args.before)
+    except ClientAuthenticationError as exc:
+        _fail_sign_in(exc)
+    except AzureError as exc:
+        # The list of the subscriptions has its own error. Thus this is a
+        # token request during the scan or a lookup.
+        _fail(f"ARRI could not finish the scan: {_azure_reason(exc)}")
+
+
 def _run() -> None:
     _stop_on_removed_flag(sys.argv[1:])
     parser = argparse.ArgumentParser(
@@ -962,7 +1122,7 @@ def _run() -> None:
             "Azure call. All IDs are placeholders."
         ),
     )
-    commands = parser.add_subparsers(dest="command", title="commands", metavar="{login,logout,gui}")
+    commands = parser.add_subparsers(dest="command", title="commands", metavar="{login,logout,gui,cleanup}")
     login_parser = commands.add_parser(
         "login",
         help="Sign in to Azure with a browser and save the sign-in.",
@@ -1007,6 +1167,40 @@ def _run() -> None:
             "and no Azure call. All IDs are placeholders."
         ),
     )
+    cleanup_parser = commands.add_parser(
+        "cleanup",
+        help="Scan before an access cleanup, and check after it what is gone.",
+        description=(
+            "Scan the users, app identities, roles and group members before an "
+            "access cleanup. Check after the cleanup what is gone and what is "
+            "still there. ARRI only reads. It does not change Azure or Entra."
+        ),
+    )
+    cleanup_commands = cleanup_parser.add_subparsers(
+        dest="cleanup_command", title="commands", metavar="{scan,check}", required=True
+    )
+    cleanup_commands.add_parser(
+        "scan",
+        help="Do the first scan and write it to a file.",
+        description="Do the first scan, before the cleanup. ARRI writes one scan file and prints its path.",
+    )
+    check_parser = cleanup_commands.add_parser(
+        "check",
+        help="Scan again, compare with the first scan and write a CSV file.",
+        description=(
+            "Scan again after the cleanup, with the subscriptions of the first "
+            "scan. ARRI compares the two scans, checks directly each item that "
+            "is not in the second scan, and writes a CSV file."
+        ),
+    )
+    check_parser.add_argument("before", metavar="BEFORE", nargs="?", help="The file of the first scan.")
+    # Its own dest, as for the gui command: `arri --demo cleanup` stays a usage error.
+    check_parser.add_argument(
+        "--demo",
+        dest="cleanup_demo",
+        action="store_true",
+        help="Compare two invented scans in the package. No Azure sign-in and no Azure call.",
+    )
     args = parser.parse_args()
 
     if args.demo and args.command:
@@ -1031,6 +1225,11 @@ def _run() -> None:
     if args.command == "logout":
         _logout_command()
         return
+    if args.command == "cleanup":
+        if args.cleanup_command == "check" and args.cleanup_demo == (args.before is not None):
+            check_parser.error("give the file of the first scan, or --demo, and not both")
+        _cleanup_command(args)
+        return
 
     # v0.3.0 has no weights (CR-17 X2). Tell the user once when the old
     # variable is set, and continue. ARRI does not read that file.
@@ -1054,12 +1253,7 @@ def _run() -> None:
         tenant_id = None
     else:
         credential = _sign_in_for_scan()
-        try:
-            available_subs = enumerate_subscriptions(credential)
-        except AzureError as exc:
-            if is_sign_in_failure(exc):
-                _fail_sign_in(exc)
-            raise SubscriptionListError(exc) from exc
+        available_subs = _list_subscriptions(credential)
         client_factory = AuthorizationManagementClient
         resolver = resolve_principal
         member_lookup = get_group_member_count
@@ -1074,37 +1268,7 @@ def _run() -> None:
         sys.stdout.flush()
         print(note, file=sys.stderr)
 
-    if not available_subs:
-        print("No active subscriptions found.")
-        skipped = skipped_line(skipped_count(available_subs))
-        if skipped:
-            print(skipped)
-        if not args.demo:
-            # A sign-in with no --tenant can go to a tenant that has no
-            # subscriptions. The message must tell the user what to do.
-            print(
-                "The subscriptions can be in a different tenant (directory) than the "
-                "tenant of this sign-in. This is usual for a personal Microsoft account.\n"
-                "Run `arri login --tenant TENANT`. TENANT is the tenant id or the "
-                "domain name that the Azure portal shows."
-            )
-        sys.exit(1)
-    
-    try:
-        selected_subs = select_subscriptions_interactive(available_subs)
-    except EOFError:
-        # End of input (a closed stdin) does not select all subscriptions.
-        # An empty line does. Stop with exit code 1.
-        print()
-        _fail(
-            "No input at the subscription question. ARRI stops. "
-            "Give the numbers of the subscriptions, or 0 for all."
-        )
-    
-    if not selected_subs:
-        print("No subscriptions selected.")
-        sys.exit(1)
-    
+    selected_subs = _ask_subscriptions(available_subs, demo=args.demo)
     print(f"\nAnalyzing {len(selected_subs)} subscription(s)...\n")
 
     # The progress of the Graph checks (CR-17 P4). A terminal shows one line

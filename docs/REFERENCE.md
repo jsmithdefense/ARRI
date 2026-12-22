@@ -10,7 +10,7 @@ v0.3.0 changes the output. See [Breaking change in v0.3.0](#breaking-change-in-v
 
 **Not in this version:**
 
-- ARRI reads Azure role assignments only. It does not read Microsoft Entra directory roles, PIM eligible assignments or deny assignments. It ranks by a condition only when the condition is a list of the roles that the holder can assign. See [Known limits](#known-limits).
+- The ranking uses Azure role assignments only. It does not use Microsoft Entra directory roles, PIM eligible assignments or deny assignments. The [access cleanup check](#access-cleanup-check) also reads the active Entra roles and the members of groups. ARRI ranks by a condition only when the condition is a list of the roles that the holder can assign. See [Known limits](#known-limits).
 - The terminal shows only the first 10 principals in the ranking. The report file has the details of the first 50 principals and a short list of all of them (`all_principals`). The orphan list holds the orphans of all principals.
 - The CLI always asks questions. It has no flag to run without them.
 
@@ -116,9 +116,9 @@ Limits:
 |---|---|---|
 | Sign-in | A browser sign-in with the public "Microsoft Azure CLI" application. ARRI registers no application. | Delegated: ARRI has the access of the signed-in user, no more. Your Conditional Access policies for Azure management and Microsoft Graph apply. |
 | Azure Resource Manager | Lists subscriptions, and reads role assignments and role definitions | Read only. The built-in `Reader` role includes these read operations. |
-| Microsoft Graph | The names of principals, the check for deleted principals and the member counts of groups | Read only. Microsoft documents that a member user with the default permissions has enough. ARRI sends one to three Graph lookups for each principal of the scan. When Graph answers a lookup with HTTP 429 (throttled), ARRI waits for the Retry-After time (at most 10 seconds) and retries that lookup one time. Thus one principal needs at most 6 Graph requests. A group also needs one request for its member count, and one retry of it after a 429. |
+| Microsoft Graph | The names of principals, the check for deleted principals and the member counts of groups. For the [access cleanup check](#access-cleanup-check): users, app identities, active Entra roles and group members | Read only. Microsoft documents that a member user with the default permissions has enough. ARRI sends one to three Graph lookups for each principal of the scan. When Graph answers a lookup with HTTP 429 (throttled), ARRI waits for the Retry-After time (at most 10 seconds) and retries that lookup one time. Thus one principal needs at most 6 Graph requests. A group also needs one request for its member count, and one retry of it after a 429. |
 | AI endpoint | The optional AI step, only when you set an endpoint | The CLI sends data only after your `y`. The GUI sends data only after **Send** in the confirm step (once for each endpoint in a window). The MCP tool sends data only when the client sets `dry_run` to false. |
-| Your machine | The tokens, `~/.arri/signin.json`, and the reports | The reports hold names, IDs and scope paths. Protect them. On macOS and Linux, only your user can read the report files (mode 600). |
+| Your machine | The tokens, `~/.arri/signin.json`, the reports, and the scan and CSV files of the access cleanup check | These files hold names, IDs and scope paths. Protect them. On macOS and Linux, only your user can read them (mode 600). |
 
 ARRI's own code contacts only the Microsoft sign-in host, `management.azure.com`, `graph.microsoft.com`, and the AI endpoint that you set. The demo contacts no Microsoft host.
 
@@ -165,6 +165,78 @@ Assignments of deleted principals (Identity not found)
 ```
 
 `Action` is the permission that put the role in its class. `Other capabilities` are the classes of the principal, without the classes `privilege_escalation` and `resource_control_broad`, which the tier shows. The resolution is `Resolved`, `Identity not found` (Microsoft Graph did not find the principal) or `Could not check`. With an AI model, the report and the PDF also get a capability summary and an if-compromised analysis for each principal that you select. [How ARRI ranks](#how-arri-ranks) tells how ARRI orders the principals.
+
+## Access cleanup check
+
+The check shows what an access cleanup changed. ARRI scans before the cleanup and again after it, and compares the two scans.
+
+1. Before the cleanup, run `arri cleanup scan`. ARRI saves a scan file and prints its path.
+2. Do the cleanup in the Azure portal, in the Microsoft Entra admin center or with your own tools. ARRI does not change access.
+3. After the cleanup, run `arri cleanup check FILE`. `FILE` is the scan file of step 1.
+
+`arri cleanup check` reads the same subscriptions again and saves a second scan file. It then looks up each missing item directly in Azure or Microsoft Graph, when the second list is complete. It prints a summary and writes a CSV file with one row for each item.
+
+To see the check with no Azure account, run `arri cleanup check --demo`. It compares two invented scans in the package, and it makes no Azure call.
+
+**What the check reads:**
+
+- all users and all app identities (service principals and managed identities) of the tenant
+- the active Microsoft Entra role assignments
+- each Azure role assignment of the subscriptions that you select, also those from a management group or root
+- the group members of each group that holds a role, with the members of nested groups
+
+**What the check does not read:** app permissions, app owners, last use, PIM eligible roles and group memberships, deny assignments, Azure Lighthouse access, and subscriptions that you did not select. Each output has this list.
+
+### The five states
+
+| State | Meaning |
+|---|---|
+| `gone` | A direct lookup did not find the item, and ARRI found no other way to the same access. The item was not active at the time of the check. |
+| `gone, but the same access is still held another way` | The item is gone. The same person, app or group still has the same role at the same or a wider scope, directly or through a group. |
+| `still there` | The item is in the second scan, or a direct lookup found it. |
+| `new` | The item is only in the second scan. |
+| `could not confirm` | ARRI could not read a list completely, or a lookup gave no clear answer. The note tells the reason. |
+
+ARRI gives `gone` only when nothing is in doubt. The list must be complete, and the direct lookup must say that the item is not there. ARRI also tests the lookup: it must find an item of the same kind that is there. For a group member, ARRI compares the list with the member count of Microsoft.
+
+"The same access" means the same role. ARRI does not compare the permissions of different roles.
+
+### Two columns to read with the state
+
+- `restorable_until` has the last date on which an administrator can restore a deleted account or group. Microsoft keeps it for [30 days](https://learn.microsoft.com/entra/architecture/recover-from-deletions). A restored user has the same group memberships and Microsoft Entra roles as before. A removed Azure role has no date, because a restore does not bring it back. The value `not known` means that ARRI could not check this.
+- `other_roles_held` has the other roles that the same person, app or group still has in the same place. An example is a person who lost Contributor and still has Owner. The value `not known` means that a list was not complete, or that a lookup gave no clear answer.
+
+### Access for the check
+
+The check uses the same sign-in as `arri`, and it only reads. Use an account with the `Reader` role on the subscriptions and the `Directory Readers` role in Microsoft Entra ID. Microsoft names `Directory Readers` as a role that can [list the Entra role assignments](https://learn.microsoft.com/graph/api/rbacapplication-list-roleassignments?view=graph-rest-1.0). A list that the account cannot read shows as not complete, never as empty. Use the same account for the two scans.
+
+The scan files and the CSV file stay on your computer, in the same folder as the reports. On macOS and Linux, only your user can read these files. Protect them: they have names and IDs. ARRI never sends them to an AI model.
+
+### Limits of the check
+
+- A different role that gives the same access shows in the column `other_roles_held`, not in the state.
+- ARRI does not know what you planned to remove. A removal that failed is a `still there` row.
+- A disabled account is `still there`, with a note.
+- A deleted account that comes from an on-premises directory can come back at the next synchronization. The restore date does not show this.
+- An assignment gives `could not confirm` when its resource group, resource or subscription is deleted. Azure does not say clearly that the assignment is gone.
+- A deleted subscription also blocks the management group and root assignments that it listed.
+- A group with hidden members gives `could not confirm`.
+- Just after you remove a group member, the count of Microsoft can be old. The result is then `could not confirm`. Run the check again later.
+- When a deleted nested group gave the membership, the restore date is only on the row of the nested group.
+- A person who was deleted and created again is one `gone` row and one `new` row.
+- An app that was deleted and created again with the same application ID counts as the same app. A role that it has again shows as access that is still held.
+- ARRI believes that a group is gone only when the account can find a different group. If it cannot, the result is `could not confirm`.
+- A new group that Microsoft does not find yet gives `could not confirm`. Run the check again later.
+- When a role moved to a different management group, ARRI cannot always tell which management group contains the other. The result is then `could not confirm`.
+- ARRI does not read the members of a group in a different tenant.
+- Do not move management groups or subscriptions between the two scans. ARRI can then miss a role at a management group above.
+- When the first scan did not read the Entra roles or a selected subscription, a removed group member gives `could not confirm`. `arri cleanup scan` prints each list that it did not read.
+- A condition that was added to an assignment or removed from it does not show.
+- App identities that Microsoft owns are also in the list.
+- Two scans show two moments. A change and its reversal between them does not show. Do not change access while the check runs.
+- A new assignment does not show when Microsoft leaves out that assignment from a list with no sign.
+- ARRI does not follow a PIM activation. A role that ended with its activation can look like a removal. Each `gone` role has a note about this.
+- The check was not run on a real tenant yet. The tests use fake clients.
 
 ## AI model (optional)
 
@@ -290,6 +362,8 @@ Microsoft also calls a role that a condition limits a [privileged role](https://
 
 ### Known limits
 
+These limits are about the ranking. The access cleanup check has [its own limits](#limits-of-the-check).
+
 - ARRI ranks only standing access that is assigned directly. It does not expand group members: a group is one principal. It does not read PIM eligible assignments or deny assignments.
 - ARRI does not read the API permissions of an app (app roles and delegated grants, for example in Microsoft Graph). It also does not read the owners of an app. Thus an app can have much access that ARRI does not show. An owner of an app can add a credential and use the access of that app.
 - ARRI does not read when a principal last signed in or last used its access. Access that nobody uses looks the same as access in daily use.
@@ -309,7 +383,7 @@ Microsoft also calls a role that a condition limits a [privileged role](https://
 - The check costs one to three Graph lookups for each principal. Each lookup that gets a 429 answer is retried one time, so one principal needs at most 6 Graph requests. A group needs one more request for its member count (and one retry of it after a 429). A large tenant needs many requests.
 - If Azure gives no definition for an assigned role, ARRI shows the role as `UNKNOWN_ROLE` in the tier other. If the definition has no permission data, ARRI shows the name of the role, and the tier is also other. In the two cases, the assignment shows "Not classified: review the actions", and the principal can rank too low. ARRI then shows a notice with the number of these assignments in the terminal, the GUI, the PDF, the report file and the MCP result. The tests use fake clients for this notice. A role with no definition did not occur in the [lab](#lab-result-2026-12-19).
 - `credential_access` counts only the operations in ARRI's own list. A credential operation that is not in the list gets a different class.
-- ARRI does not find privilege escalation paths, and it does not compare the tenant before and after a change. For attack paths, see [EntraOps](https://github.com/Cloud-Architekt/EntraOps), [PEASSo-CSPM](https://github.com/peass-ng/PEASSo-CSPM) and [BloodHound](https://github.com/SpecterOps/BloodHound).
+- ARRI does not find privilege escalation paths. For these paths, see [EntraOps](https://github.com/Cloud-Architekt/EntraOps), [PEASSo-CSPM](https://github.com/peass-ng/PEASSo-CSPM) and [BloodHound](https://github.com/SpecterOps/BloodHound).
 - ARRI checks each assignment alone. Two assignments of one principal can together give more access than each one. An example is a limited role that assigns roles, plus Management Group Contributor at a management group.
 
 ### See an orphan in your lab
@@ -339,7 +413,7 @@ Use a test tenant, not a production tenant.
 
 ARRI does not do these things. They are ideas for whoever builds on ARRI, with no plan or date:
 
-- **Microsoft Entra ID:** directory roles (for example Global Administrator), next to the Azure roles.
+- **Microsoft Entra ID:** directory roles (for example Global Administrator) in the ranking, next to the Azure roles.
 - **More of Azure RBAC:** PIM eligible assignments, deny assignments, more forms of conditions (for example a list of roles that the holder cannot assign), a management-group API, and the members of a group as principals.
 - **Credential operations from Microsoft data:** take the list from Microsoft's provider operations data, in place of ARRI's own list of names.
 - **A check for new built-in roles:** compare the packaged role data with Microsoft's current list.
@@ -359,6 +433,7 @@ ARRI does not do these things. They are ideas for whoever builds on ARRI, with n
 - [ ] Management-group and root inheritance, and more than one subscription, on live Azure
 - [x] The member count of a group that has a service principal in it, on live Azure (2026-12-21). The test used one group with one user and one service principal, in a test tenant. A direct request to the v1.0 member count, which ARRI uses, gave 2, the same number as the Azure portal. This was not an ARRI scan. Microsoft documents that the v1.0 [list of group members](https://learn.microsoft.com/graph/api/group-list-members?view=graph-rest-1.0) leaves out service principals, and the test showed this. ARRI uses only the count, not that list. A managed identity and a nested group were not tested as members.
 - [x] A scan with only the Reader role (2026-12-20, v0.3.0): a user with only `Reader` on one subscription in a test tenant. The 3 role assignments (an Owner, that user and a deleted user) matched the Azure portal. The deleted user was the only orphan, and no principal showed "Could not check".
+- [ ] The access cleanup check on a real tenant
 - [ ] The GUI and the PDF, checked row by row on live data
 - [ ] Sign-in on Windows and on a Linux desktop
 - [ ] A hosted AI endpoint on this version
