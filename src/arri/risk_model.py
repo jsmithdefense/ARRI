@@ -64,17 +64,20 @@ CAPABILITY_BUCKETS: dict[str, str] = {
         "the role."
     ),
     "data_write": (
-        "Can change or delete stored data through the data plane, not just "
-        "resource metadata. Relevant to data tampering, destruction and "
-        "exfiltration."
+        "Can change, delete, send, receive or sign data through the data "
+        "plane, not just resource metadata. ARRI also counts a data action "
+        "here when it does not recognize it as a read. Relevant to data "
+        "tampering, destruction and exfiltration."
     ),
     "data_read": (
-        "Can read stored data through the data plane, but cannot change it. "
-        "Relevant to data exfiltration."
+        "Can read stored data through the data plane, but cannot change it "
+        "there. The role can also have control plane writes. Relevant to data "
+        "exfiltration."
     ),
     "read_only": (
-        "Can read the settings of resources. Cannot change resources or access "
-        "control. The settings can include sensitive details."
+        "Can read the settings of resources. Cannot change access control. "
+        "Writes to support tickets, classic alert rules and deployments also "
+        "count as read. The settings can include sensitive details."
     ),
     "custom_or_unknown": (
         "Could not be classified from its permission set. Treat as unknown and "
@@ -94,12 +97,14 @@ TIER_LIMITED = "limited_change_access"
 TIER_OTHER = "other"
 TIER_READ_ONLY = "read_only"
 
-# The tiers, the most access first. Microsoft defines change_access and
-# full_control as privileged administrator roles (L1). change_access is
-# first: a holder can get more access than the role shows, and no condition
-# that ARRI can check limits that. limited_change_access is ARRI's choice: a
-# condition permits only a list of roles, and no role in the list is in the
-# first two tiers. read_only is also ARRI's choice (CR-22 R1).
+# The tiers, the most access first. Microsoft defines one group, the
+# privileged administrator roles (L1). ARRI bases change_access and
+# full_control on it. The split into two tiers and their order are ARRI's
+# choice. change_access is first: a holder can get more access than the role
+# shows, and no condition that ARRI can check limits that.
+# limited_change_access is also ARRI's choice: a condition permits only a list
+# of roles, and no role in the list is in the first two tiers. read_only is
+# also ARRI's choice (CR-22 R1).
 TIER_ORDER: tuple[str, ...] = (
     TIER_CHANGE_ACCESS,
     TIER_FULL_CONTROL,
@@ -108,8 +113,9 @@ TIER_ORDER: tuple[str, ...] = (
     TIER_READ_ONLY,
 )
 
-# The bucket of each tier that Microsoft defines. limited_change_access has no
-# bucket: it comes from a condition, not from the actions of the role.
+# The bucket of each of the two tiers that ARRI bases on the privileged
+# administrator roles of Microsoft. limited_change_access has no bucket: it
+# comes from a condition, not from the actions of the role.
 # read_only has no bucket too: the bucket read_only gets it only with the basis
 # microsoft_rule (see checked_tier). Each other bucket is tier "other".
 TIER_BUCKETS: dict[str, str] = {
@@ -139,7 +145,8 @@ SCOPE_LABELS: dict[str, str] = {
     "resource": "resource",
 }
 
-# The source of the tiers change access and full control (CR-17 R1).
+# The Microsoft page on which ARRI bases the tiers change access and full
+# control (CR-17 R1).
 TIER_SOURCE = (
     "https://learn.microsoft.com/azure/role-based-access-control/"
     "role-definitions#privileged-administrator-role-definition"
@@ -194,14 +201,15 @@ RANKING_BASIS_TEXT = (
     "with full control, then principals that can change access only within a "
     "condition, then the rest, then principals that can only read. Inside "
     "each tier, a wider scope ranks higher, then more scopes of that width. "
-    "Microsoft defines the first two tiers (privileged administrator roles) "
-    "and the scope hierarchy; the limited tier, the read only tier and "
-    "putting the tier before the scope are ARRI's choice. ARRI ranks standing "
-    "access that is assigned directly: it does not expand group members, and "
-    "it does not read PIM eligible assignments or deny assignments. It ranks "
-    "by a condition only when the condition is a list of the roles that the "
-    "holder can assign. Each other condition gets a label and does not change "
-    "the rank."
+    "Microsoft defines the privileged administrator roles and the scope "
+    "hierarchy. ARRI bases the first two tiers on those roles. The split into "
+    "two tiers, their order, the limited tier and the read only tier are "
+    "ARRI's choice. Putting the tier before the scope is also ARRI's choice. "
+    "ARRI ranks active role assignments that are assigned directly. It does "
+    "not expand group members, and it does not read PIM eligible assignments "
+    "or deny assignments. It ranks by a condition only when the condition is "
+    "a list of the roles that the holder can assign. Each other condition "
+    "gets a label and does not change the rank."
 )
 
 # The notice when the read of the conditions in the role definitions failed

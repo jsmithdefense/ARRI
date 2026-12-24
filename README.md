@@ -37,7 +37,7 @@ With the desktop window: `pipx install ".[gui]"`.
 | `arri logout` | Removes the sign-in. |
 | `arri-mcp` | Starts the MCP server for AI assistants. |
 
-- Use an account with only the `Reader` role.
+- Role: `Reader`. The cleanup commands also need [`Directory Readers`](docs/REFERENCE.md#access-for-the-check).
 - Protect the saved files. They have names and IDs.
 - AI summaries are optional: [set a model](docs/REFERENCE.md#ai-model-optional).
 

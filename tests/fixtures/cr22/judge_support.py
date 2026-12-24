@@ -49,8 +49,8 @@ S1, S2, S3 = pid("01"), pid("02"), pid("03")
 # ---------------------------------------------------------------------------
 
 READ_ONLY_TEXT = (
-    "Can read the settings of resources. Cannot change resources or access control. "
-    "The settings can include sensitive details."
+    "Can read the settings of resources. Cannot change access control. Writes to support tickets, classic "
+    "alert rules and deployments also count as read. The settings can include sensitive details."
 )
 UNSAFE_TEXT = (
     "The assignment ID has a character that a shell can read as a command. "

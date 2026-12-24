@@ -1,12 +1,14 @@
 {
   "_comment": [
     "These are the settings for AI enrichment. This file gives no endpoint and",
-    "no model. You must set them: LLM_BASE_URL and LLM_MODEL in the environment,",
-    "or base_url and model here. Use any endpoint that accepts the",
-    "OpenAI-compatible chat completions protocol.",
+    "no model. Set LLM_BASE_URL and LLM_MODEL in the environment, or save the two",
+    "values in the GUI. The CLI and the GUI also accept base_url and model here.",
+    "The MCP server and the model run tool ignore a base_url in this file. Use",
+    "any endpoint that accepts the OpenAI-compatible chat completions protocol.",
     "An environment variable replaces a value here: LLM_BASE_URL, LLM_MODEL.",
-    "Do not put an API key in this file. Git controls this file. The tool reads",
-    "the key only from the environment. Set LLM_API_KEY in the environment.",
+    "Do not put an API key in this file. Git controls this file. ARRI never reads",
+    "a key from this file. The CLI and the MCP server read it only from",
+    "LLM_API_KEY. The GUI can also use the key that it saved in the secret store.",
     "Refer to 'presets' below for example endpoints. Some of them are local",
     "servers. ARRI knows only the address. A server on a local address can",
     "send the data to a cloud provider."
@@ -31,8 +33,10 @@
   },
 
   "_presets_comment": [
-    "This block is only an example. The tool does not read it. Copy a base_url",
-    "and a model to the fields above, or set the environment variables."
+    "These are example endpoints. ARRI reads only the ollama entry: the GUI uses",
+    "its base_url, and ARRI turns off thinking for that endpoint. To use a",
+    "different endpoint, copy its base_url and a model to the fields above, or set",
+    "the environment variables."
   ],
   "presets": {
     "openrouter": {

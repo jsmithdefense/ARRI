@@ -252,7 +252,7 @@ def test_t6_the_tenant_root_group() -> None:
 
 
 def test_t6_the_limits() -> None:
-    _has("only standing access that is assigned directly", r"standing", r"assigned directly|direct(ly)? assign")
+    _has("only active role assignments that are assigned directly", r"only active role assignments", r"assigned directly")
     _has("Azure Lighthouse access is not in the list", r"Lighthouse", r"\b(not|no)\b.{0,60}\b(list|show|read|see|find)|does not")
     _has("the managed identity of a resource", r"managed identity", r"run code", r"\b(not follow|not)\b")
 

@@ -57,8 +57,8 @@
     </div>
 
     <!--
-      The question before a step back to Scan or an earlier step, when
-      results exist (CR-16 W11). It is part of the page, not a browser dialog.
+      The question before a new scan, when results exist (CR-16 W11, R7). It is
+      part of the page, not a browser dialog.
     -->
     <section id="leave" class="card confirm" hidden>
       <p class="confirm-line">A new scan makes a new report. Export the PDF first if you want to keep this insight.</p>
@@ -134,7 +134,7 @@
         <button id="settings-clear-key" type="button">Clear key</button>
         <span id="settings-status" class="muted small"></span>
       </div>
-      <p class="hint">ARRI keeps the API key in the secret store of the operating system (the Keychain on macOS), not in a file. ARRI sends the saved key only to the endpoint that was set when you saved it. Load models asks the endpoint for its model names; it sends no RBAC data. LLM_API_KEY in the environment comes first and goes to any endpoint. The endpoint URL and the model name go into llm.json in the ARRI state folder.</p>
+      <p class="hint">ARRI keeps the API key in the secret store of the operating system: the Keychain on macOS or libsecret on Linux. On Windows, ARRI keeps it in a file that DPAPI encrypts. ARRI sends the saved key only to the endpoint that was set when you saved it. Load models asks the endpoint for its model names; it sends no RBAC data. LLM_API_KEY in the environment comes first and goes to any endpoint. The endpoint URL and the model name go into llm.json in the ARRI state folder.</p>
     </section>
 
     <!-- Step 1: who is signed in, the tenant field and the Sign in button. -->
@@ -212,10 +212,10 @@
         <p class="muted small">Direct user assignments: Microsoft says to assign roles to groups, not users. <button id="groups-source" type="button" class="link-button source-link" title="Assign roles to groups, not users">Microsoft Learn</button></p>
       </div>
 
-      <!-- AI is off: no usable AI model endpoint (CR-16 W5). -->
+      <!-- AI is off: no usable AI model endpoint, or no model name (CR-16 W5). -->
       <div id="ai-off" class="card notice" hidden>
         <h2>AI is off</h2>
-        <p class="muted">No AI model endpoint is set. Thus ARRI cannot summarize the principals. The scan results and the PDF do not need an AI model.</p>
+        <p class="muted">ARRI found no usable AI model endpoint, or no model name. Thus ARRI cannot summarize the principals. The scan results and the PDF do not need an AI model.</p>
         <div class="actions">
           <button id="ai-setup" type="button" class="primary">Set up the AI model</button>
           <button id="go-report" type="button">Go to the report</button>

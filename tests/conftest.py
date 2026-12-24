@@ -17,15 +17,48 @@ libsecret). Thus a second autouse fixture replaces keystore._persistence
 for each test. A test can put its own store on that attribute. The real
 function stays on the attribute __wrapped__ of the stub, for the tests that
 examine it with guards on the real store classes.
+
+Many tests block the network: they replace functions of the socket module.
+The fixture _arri_socket_functions_come_back fails a test that does not put
+them back. The two autouse fixtures ask for it before monkeypatch.
 """
 
 from __future__ import annotations
 
+import socket
+
 import pytest
+
+_SOCKET_FUNCTIONS = [
+    (socket.socket, "connect"),
+    (socket.socket, "connect_ex"),
+    (socket, "create_connection"),
+    (socket, "getaddrinfo"),
+]
+
+
+@pytest.fixture
+def _arri_socket_functions_come_back():
+    """
+    Fail the test that leaves a network block on the socket functions.
+
+    This fixture starts before monkeypatch. Thus it examines the functions
+    after monkeypatch undoes its changes. It then puts the functions back, so
+    that the next test does not fail too. A block of a module fixture starts
+    before this fixture, and it can stay until the end of the module.
+    """
+    before = [getattr(owner, name) for owner, name in _SOCKET_FUNCTIONS]
+    yield
+    left = []
+    for (owner, name), function in zip(_SOCKET_FUNCTIONS, before):
+        if getattr(owner, name) is not function:
+            left.append(name)
+            setattr(owner, name, function)
+    assert not left, f"judge: the test left a network block on {left}"
 
 
 @pytest.fixture(autouse=True)
-def _arri_temporary_state_dir(monkeypatch, tmp_path_factory):
+def _arri_temporary_state_dir(_arri_socket_functions_come_back, monkeypatch, tmp_path_factory):
     base = tmp_path_factory.mktemp("arri_state_root")
     monkeypatch.setenv("ARRI_STATE_DIR", str(base / "state"))
     yield
@@ -56,7 +89,7 @@ class _MemoryPersistence:
 
 
 @pytest.fixture(autouse=True)
-def _arri_no_real_secret_store(monkeypatch, tmp_path_factory):
+def _arri_no_real_secret_store(_arri_socket_functions_come_back, monkeypatch, tmp_path_factory):
     try:
         from arri import keystore
     except ImportError:

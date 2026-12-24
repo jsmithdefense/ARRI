@@ -4,8 +4,10 @@ The compare of the access cleanup check, and its output (CR-31, sections E and F
 compare_scans compares two scan documents and gives one row for each item.
 The worst error is a false "gone". Thus an item is gone only when the second
 scan read the full list, a direct check does not find the item, and the same
-kind of check finds an item that must be there. Each doubt gives "could not
-confirm" with the reason.
+kind of check finds an item that must be there. This last check is not
+necessary for an account or a group that Microsoft lists in the deleted items.
+It is also not necessary for a group member: ARRI compares the member list with
+the count of Microsoft. Each doubt gives "could not confirm" with the reason.
 """
 
 from __future__ import annotations
@@ -73,9 +75,12 @@ APP_NOT_CHECKED = "ARRI could not check if the app was made again."
 APP_AGAIN = "This app was deleted and made again with the same application ID."
 NO_HOLDER = "The first scan does not know who held this role, or which role it was."
 PIM = "ARRI does not read PIM eligible access. This can also be an activation that ended."
+# The restore notes. The first two are for an item that is not there, the other
+# two for each other item.
 RESTORE = "A restore of the deleted account or group can bring this back."
-RESTORE_USABLE = "A restore of the deleted account or group can make this access usable again."
 RESTORE_UNKNOWN = "ARRI could not check if a restore can bring this back."
+RESTORE_USABLE = "A restore of the deleted account or group can make this access usable again."
+USABLE_UNKNOWN = "ARRI could not check if a restore can make this access usable again."
 PRINCIPAL_GONE = "The principal is gone, and this assignment stays."
 DISABLED = "The account is disabled."
 NO_REASON = "The reason is not known."
@@ -91,7 +96,8 @@ FIXED_NOTES = (
     "different roles.",
     '"Gone" means that the item was not active at the time of the check. It does not mean that it is permanently '
     "deleted, or that the person or app has no access.",
-    "Microsoft can show a change some minutes late. An open sign-in can keep its access until its token ends.",
+    "Microsoft can show or apply a change late. It documents up to 10 minutes for an Azure role, and up to one day in "
+    "some cases, for example for a managed identity. An open sign-in can keep its access until its token ends.",
 )
 PROTECT = "Protect these files. They have names and IDs."
 OTHER_ACCOUNT = "The two scans used different accounts. A different account can see different items."
@@ -606,9 +612,9 @@ class _Compare:
         else:
             until = self.restorable(who) or (self.restorable(key[0]) if kind == MEMBER else "")
         if until == NOT_KNOWN:
-            notes.append(RESTORE_UNKNOWN)
+            notes.append(RESTORE_UNKNOWN if absent else USABLE_UNKNOWN)
         elif until:
-            notes.append(RESTORE_USABLE if kind == AZURE and state == STILL else RESTORE)
+            notes.append(RESTORE if absent else RESTORE_USABLE)
         principal = self.principal_check(who)
         if kind in ROLES and state == STILL and principal and principal.result == NOT_THERE:
             notes.append(PRINCIPAL_GONE)

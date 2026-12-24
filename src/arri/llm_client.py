@@ -3,8 +3,9 @@ Client for an AI model. The client does not depend on one supplier.
 
 The client speaks the OpenAI-compatible chat completions protocol
 (``POST {base_url}/chat/completions``). This is not a decision to use OpenAI.
-Almost all suppliers and all local model servers accept this protocol. Thus one
-client is sufficient for all of them:
+Many suppliers and local model servers accept this protocol. Thus ARRI needs only
+one client. The Anthropic endpoint in this list refuses the request of ARRI,
+because it does not accept response_format json_object.
 
     OpenRouter      https://openrouter.ai/api/v1
     Ollama          http://localhost:11434/v1
@@ -14,9 +15,10 @@ client is sufficient for all of them:
     OpenAI          https://api.openai.com/v1
     Anthropic       https://api.anthropic.com/v1   (compatible endpoint)
 
-Three settings select the supplier: ``base_url``, ``model`` and ``api_key``.
-Nothing else changes. A remote service and a local model use the same code. There
-is no special condition for one or the other.
+Three settings select the supplier: ``base_url``, ``model`` and ``api_key``. A
+remote service and a local model use the same code, with two differences. A
+request to a local address uses no proxy. A request to the packaged Ollama
+endpoint turns off thinking.
 
 This module uses ``urllib`` from the standard library. It does not use a supplier
 SDK. There are three reasons:
@@ -246,10 +248,10 @@ def without_user_info(url: str) -> str:
     """
     Remove the user-info part (``user:password@``) from an endpoint URL.
 
-    ARRI sends only one credential, the API key from LLM_API_KEY. A user name
-    or a password in the URL is not sent. If the part stayed in the URL, it
-    could go into a message, and the request would use it as a part of the
-    host name. A URL without that part comes back with no change.
+    ARRI sends only one credential, the API key: LLM_API_KEY or, in the GUI,
+    the saved key. A user name or a password in the URL is not sent. If the
+    part stays in the URL, a message can show it. The request also uses it as a
+    part of the host name. A URL without that part comes back with no change.
     """
     try:
         parts = urllib.parse.urlsplit(url)
@@ -527,9 +529,10 @@ def usable_base_url(file_defaults: dict[str, Any], env: dict[str, str]) -> str:
         raise LLMError(
             "The endpoint URL (LLM_BASE_URL, or base_url in the AI model "
             "configuration) has an @ outside its host part. A password in the "
-            "URL is not used and must be removed: ARRI sends only the key from "
-            "LLM_API_KEY. If a part of the path needs an @, write it as %40. "
-            "This message does not show the URL, because it can hold a password."
+            "URL is not used and must be removed. ARRI sends only an API key: "
+            "LLM_API_KEY or, in the GUI, the saved key. If a part of the path "
+            "needs an @, write it as %40. This message does not show the URL, "
+            "because it can hold a password."
         )
     if not base_url.lower().startswith(("http://", "https://")):
         raise LLMError(
@@ -565,9 +568,9 @@ def resolve_config(
     The order of precedence is: the file first, then the environment, then the
     model_override argument.
 
-    The tool reads the API key only from the environment. It does not read the
-    key from the configuration file. Thus a key cannot go into a file that git
-    controls.
+    This function reads the API key only from env. The GUI puts its saved key
+    into env. The function does not read the key from the configuration file.
+    Thus a key cannot go into a file that git controls.
 
     A user-info part in the endpoint URL (``user:password@``) is removed. See
     without_user_info. A value that is not usable raises LLMError, and the
@@ -743,8 +746,8 @@ def _redirect_error(url: str, exc: urllib.error.HTTPError) -> LLMError:
     is shown only in the form of endpoint_for_message.
     """
     fix = (
-        "Set the final URL of the endpoint: LLM_BASE_URL, or base_url in the "
-        "file that ARRI_LLM_CONFIG names."
+        "Set the final URL of the endpoint: LLM_BASE_URL, base_url in the file "
+        "that ARRI_LLM_CONFIG names or, in the GUI, the AI model settings."
     )
     if exc.code not in (301, 302, 303, 307, 308):
         return LLMError(
@@ -816,7 +819,8 @@ def _post_chat(cfg: LLMConfig, body: dict[str, Any]) -> Any:
         if exc.code in (401, 403):
             raise LLMError(
                 f"{cfg.base_url} refused the credential ({exc.code}). "
-                "Examine LLM_API_KEY. Most local servers do not need a key."
+                "Examine LLM_API_KEY or, in the GUI, the saved key. Most local "
+                "servers do not need a key."
                 + detail
             ) from exc
         if exc.code == 404:

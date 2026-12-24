@@ -163,8 +163,8 @@ _LEARN_PREFIX = "https://learn.microsoft.com/"
 # The keys of one AI result in principal() (Z4d). CR-15 (I4) removes the
 # key "actions": the GUI gives the insight only.
 _AI_KEYS = ("summary", "model")
-# The GUI uses the insight mode of the engine (CR-15, I4). The CLI and the
-# MCP server use the full mode.
+# The engine has one mode, insight (CR-18 K1). The GUI, the CLI and the MCP
+# server use it.
 _EXPLAIN_MODE = "insight"
 
 # CR-14: the provider list, the model list, the tenant field and Sign out.
@@ -371,7 +371,8 @@ class _GuiCore:
         Start the browser sign-in on the worker thread. Return at once.
 
         tenant is optional: a tenant ID (GUID) or a domain name. Empty text
-        counts as no tenant. ARRI does not keep the tenant after the job.
+        counts as no tenant. ARRI does not keep the typed text after the job.
+        The saved sign-in holds the tenant ID.
         """
         typed: Optional[str] = None
         try:
@@ -1465,7 +1466,8 @@ class GuiApi:
         Start the browser sign-in on the worker thread. Return at once.
 
         tenant is optional: a tenant ID (GUID) or a domain name. Empty text
-        counts as no tenant. ARRI does not keep the tenant after the job.
+        counts as no tenant. ARRI does not keep the typed text after the job.
+        The saved sign-in holds the tenant ID.
         """
         raise NotImplementedError
 

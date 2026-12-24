@@ -20,7 +20,7 @@ paths = [
   # A report can contain a principal id and a subscription id. These are Azure
   # resource identifiers. They are not credentials. Git does not control them.
   '''^reports/''',
-  # This file connects 861 Azure role names to classifications. The text looks
+  # This file connects Azure role names to classifications. The text looks
   # random, but it contains no secrets. Stage 2 moved it into the package. The
   # old path stays here, because the scan reads the full history.
   '''^config/role_taxonomy\.json$''',

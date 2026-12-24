@@ -15,12 +15,13 @@ How the judge reads the contract (judge choices, for the builder):
   is there. It has no value in the column.
 - E8: a user row with "could not confirm" can have "not known" in the column or
   not. The tests do not look at it.
-- E8: an Azure role row that is "still there" with "not known" has the text
-  "ARRI could not check if a restore can bring this back."
+- E8: the text of the note depends on the item. When the item is not there, a
+  restore can bring it back. Each other item is there, or its check gave no
+  clear answer. Then a restore can make the access usable again. The full table
+  is in tests/test_v040_wrong_statements.py.
 - E8: an Azure row with "could not confirm" has two forms. The assignment is
   not there ("The item is gone."): no value. Nobody could check the assignment:
   the value of the account.
-- E8: the note about a restore on a "new" Azure row has no test.
 - F1: the text in parentheses comes after the name of the item. Only the part
   "gone" must have it.
 """
@@ -106,12 +107,11 @@ def _roles(value: str = DAY, result: str = "not_there", reason: str = ""):
 def test_e8_each_role_assignment_of_the_account_that_can_come_back_has_the_date() -> None:
     r, stay, _, unclear, new = _roles()
     assert col(r.azure(stay)) == (cx.STILL, DAY, f"{cx.RESTORE_USABLE} {cx.PRINCIPAL_GONE}"), "E8, E9, E11"
-    assert col(r.entra("judge-stay")) == (cx.STILL, DAY, f"{cx.RESTORE} {cx.PRINCIPAL_GONE}")
+    assert col(r.entra("judge-stay")) == (cx.STILL, DAY, f"{cx.RESTORE_USABLE} {cx.PRINCIPAL_GONE}")
     assert col(r.entra("judge-go")) == (cx.GONE, DAY, f"{cx.PIM} {cx.RESTORE}"), "E11: PIM, then restore"
     row = r.azure(unclear)
-    assert (row.state, row.restorable_until) == (cx.UNSURE, DAY) and row.note.endswith(cx.RESTORE)
-    row = r.azure(new)
-    assert (row.state, row.restorable_until) == (cx.NEW, DAY), "E8: for each state, with one exception"
+    assert (row.state, row.restorable_until) == (cx.UNSURE, DAY) and row.note.endswith(cx.RESTORE_USABLE)
+    assert col(r.azure(new)) == (cx.NEW, DAY, cx.RESTORE_USABLE), "E8: for each state, with one exception"
 
 
 @pytest.mark.parametrize("value, result, reason", [
@@ -149,11 +149,11 @@ def test_e8_an_azure_role_that_is_not_there_but_not_confirmed(value, result, rea
     row = r.azure(x)
     assert row.state == cx.UNSURE and row.note.startswith(cx.ACCESS_UNKNOWN), f"E5: {row.note!r}"
     assert row.restorable_until == "", "E8: the assignment is not there, thus a restore does not bring it back"
-    for text in (cx.RESTORE, cx.RESTORE_USABLE, cx.RESTORE_UNKNOWN):
+    for text in (cx.RESTORE, cx.RESTORE_USABLE, cx.RESTORE_UNKNOWN, cx.USABLE_UNKNOWN):
         assert text not in row.note, f"E8: {row.note!r}"
     row, want = r.azure(y), value or cx.NOT_KNOWN
     assert (row.state, row.restorable_until) == (cx.UNSURE, want) and not row.note.startswith("The item is gone.")
-    assert row.note.endswith(cx.RESTORE if want == DAY else cx.RESTORE_UNKNOWN), f"E8: {row.note!r}"
+    assert row.note.endswith(cx.RESTORE_USABLE if want == DAY else cx.USABLE_UNKNOWN), f"E8: {row.note!r}"
 
 
 def test_e8_an_azure_role_of_a_deleted_group_that_is_not_confirmed() -> None:
@@ -192,9 +192,11 @@ def test_e8_an_azure_role_that_only_the_lookup_found() -> None:
 ], ids=["deleted_items", "lookup"])
 def test_e8_not_known_on_each_role_assignment(value, result, reason) -> None:
     r, stay, _, unclear, _ = _roles(value, result, reason)
-    for row in (r.azure(stay), r.azure(unclear), r.entra("judge-stay"), r.entra("judge-go")):
+    there, gone = cx.USABLE_UNKNOWN, cx.RESTORE_UNKNOWN
+    rows = ((r.azure(stay), there), (r.azure(unclear), there), (r.entra("judge-stay"), there), (r.entra("judge-go"), gone))
+    for row, text in rows:
         assert row.restorable_until == cx.NOT_KNOWN, f"E8: {row.item} {row.state}"
-        assert cx.RESTORE_UNKNOWN in row.note and cx.RESTORE not in row.note and cx.RESTORE_USABLE not in row.note
+        assert [t for t in (there, gone, cx.RESTORE, cx.RESTORE_USABLE) if t in row.note] == [text], f"E8: {row.note!r}"
 
 
 def test_e8_not_known_when_the_account_had_no_lookup() -> None:
@@ -205,8 +207,11 @@ def test_e8_not_known_when_the_account_had_no_lookup() -> None:
     x = [s.azure("61", U1) for s in (b, a)][0]
     a.broke("users"), a.broke("app_identities")
     r = compare(b, a)
-    for row in (r.entra("judge-one"), r.entra("judge-two"), r.azure(x)):
-        assert row.restorable_until == cx.NOT_KNOWN and cx.RESTORE_UNKNOWN in row.note
+    for row, state, text in (
+        (r.entra("judge-one"), cx.GONE, cx.RESTORE_UNKNOWN), (r.entra("judge-two"), cx.UNSURE, cx.RESTORE_UNKNOWN),
+        (r.azure(x), cx.STILL, cx.USABLE_UNKNOWN),
+    ):
+        assert (row.state, row.restorable_until) == (state, cx.NOT_KNOWN) and text in row.note, f"E8: {row.note!r}"
 
 
 @pytest.mark.parametrize("case", ["found", "in_both", "never_known", "no_restore"])
@@ -288,7 +293,7 @@ def test_e8_a_group_that_was_not_looked_up() -> None:
     x = b.azure("61", G1, "Group")
     a.broke(S1)
     row = compare(b, a).azure(x)
-    assert (row.state, row.restorable_until) == (cx.UNSURE, cx.NOT_KNOWN) and cx.RESTORE_UNKNOWN in row.note
+    assert (row.state, row.restorable_until) == (cx.UNSURE, cx.NOT_KNOWN) and cx.USABLE_UNKNOWN in row.note
 
 
 def test_e8_a_group_lookup_with_no_clear_answer() -> None:

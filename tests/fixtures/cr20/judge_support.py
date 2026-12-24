@@ -57,14 +57,15 @@ NOTE = (
     "can rank too high."
 )
 NOT_EVALUATED_TEXT = "Has a condition, not evaluated."
-# CR-22 R4 replaces the text of CR-20 N16.
+# This text replaces the texts of CR-20 N16 and CR-22 R4.
 RANKING_TEXT = (
     "Ranking: principals that can change access come first, then principals with full control, then "
     "principals that can change access only within a condition, then the rest, then principals that can "
     "only read. Inside each tier, a wider scope ranks higher, then more scopes of that width. Microsoft "
-    "defines the first two tiers (privileged administrator roles) and the scope hierarchy; the limited "
-    "tier, the read only tier and putting the tier before the scope are ARRI's choice. ARRI ranks standing "
-    "access that is assigned directly: it does not expand group members, and it does not read PIM eligible "
+    "defines the privileged administrator roles and the scope hierarchy. ARRI bases the first two tiers on "
+    "those roles. The split into two tiers, their order, the limited tier and the read only tier are ARRI's "
+    "choice. Putting the tier before the scope is also ARRI's choice. ARRI ranks active role assignments "
+    "that are assigned directly. It does not expand group members, and it does not read PIM eligible "
     "assignments or deny assignments. It ranks by a condition only when the condition is a list of the roles that the holder can assign. Each other condition gets "
     "a label and does not change the rank."
 )
@@ -369,8 +370,19 @@ def explain(monkeypatch, tenant: js.FakeTenant, role: str, sub: Optional[str] = 
 # ---------------------------------------------------------------------------
 
 
-def seams(monkeypatch, tmp_path: Path, tenant: js.FakeTenant, graph: Optional[js.FakeGraph] = None) -> Path:
-    """Set the fakes of js.run_fake, but run nothing. Give the reports folder."""
+def seams(
+    monkeypatch,
+    tmp_path: Path,
+    tenant: js.FakeTenant,
+    graph: Optional[js.FakeGraph] = None,
+    block_sockets: bool = True,
+) -> Path:
+    """
+    Set the fakes of js.run_fake, but run nothing. Give the reports folder.
+
+    Give block_sockets=False in a test that uses the ctx fixture of the GUI
+    tests. The docstring of js.install_graph gives the reason.
+    """
     from arri import analysis_api
 
     reports = js.clean_env(monkeypatch, tmp_path)
@@ -378,7 +390,7 @@ def seams(monkeypatch, tmp_path: Path, tenant: js.FakeTenant, graph: Optional[js
     monkeypatch.setattr(analysis_api, "_credential", lambda *a, **k: js.FakeCredential())
     monkeypatch.setattr(analysis_api, "_client_factory", lambda *a, **k: factory)
     monkeypatch.setattr(analysis_api, "enumerate_subscriptions", lambda *a, **k: tenant.subscription_list())
-    js.install_graph(monkeypatch, graph or graph_for(tenant))
+    js.install_graph(monkeypatch, graph or graph_for(tenant), block_sockets=block_sockets)
     return reports
 
 
