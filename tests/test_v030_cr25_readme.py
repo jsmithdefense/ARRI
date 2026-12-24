@@ -56,7 +56,8 @@ ROOT = c22.ROOT
 README = js.README
 REFERENCE = js.REFERENCE
 
-MAX_WORDS = 260
+# The limit includes the 60 words of the note that development stopped.
+MAX_WORDS = 320
 MAX_SENTENCE = 25
 
 _FENCE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)^[ \t]*\1[`~]*[ \t]*$")

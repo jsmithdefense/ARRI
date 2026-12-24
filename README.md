@@ -1,5 +1,7 @@
 # ARRI: Azure RBAC Risk Intelligence
 
+> **Development stopped (December 2026).** v0.3.0 is the last release. The ranking and the reports work as described below. The commands `arri cleanup scan` and `arri cleanup check` were never released and never run on a real tenant. `arri cleanup check` can say `gone` when a different role still gives the same access. Do not use it to close a cleanup.
+
 ARRI shows who has the most directly assigned access in your Azure subscriptions.
 
 - It ranks users, groups and app identities.
